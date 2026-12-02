@@ -1976,6 +1976,15 @@ static void call_view(muse_voice_view_t view)
 /* One read/write per pass paces the shared duplex bus. PTT admits the held
  * interval plus a bounded capture-lag tail; never idle pre-roll or a block
  * crossing into a different press. */
+#if CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST
+static atomic_bool s_measure_playout;
+
+void muse_voice_measure_playout(void)
+{
+    atomic_store(&s_measure_playout, true);
+}
+#endif
+
 static void run_call(bool ptt, size_t waking_chunks)
 {
     static int16_t out[MUSE_AUDIO_CHUNK];
@@ -1984,8 +1993,17 @@ static void run_call(bool ptt, size_t waking_chunks)
     call_ui_t c = { .ptt = ptt, .held = ptt, .input_epoch = s_press_input_epoch };
     muse_vc_gate_init(&c.gate, false, ptt ? 0 : CALL_TAIL_US);
     bool ended = false;
+#if CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST
+    int64_t sample_window = esp_timer_get_time(), read_time = 0, write_time = 0;
+    unsigned captured_blocks = 0, rejected_blocks = 0;
+    bool measure = atomic_exchange(&s_measure_playout, false);
+    int64_t measure_start = 0;
+    size_t envelope_bins = 0, bin_samples = 0;
+    uint64_t bin_energy = 0;
+    uint8_t envelope[80] = {0};   /* 1.6 s of 20 ms output levels; no samples */
+#endif
     int64_t caption_until = 0;
-#if CONFIG_LV_USE_SNAPSHOT
+#if CONFIG_LV_USE_SNAPSHOT || CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST
     int64_t last_write = 0, longest_write_gap = 0;
     unsigned empty_during_speech = 0, write_errors = 0;
 #endif
@@ -2021,7 +2039,14 @@ static void run_call(bool ptt, size_t waking_chunks)
         call_input(&c);
         unsigned press = c.press;
         bool capture_window = c.held || c.release_until;
+#if CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST
+        int64_t read_at = esp_timer_get_time();
+#endif
         bool captured = muse_audio_read(s_chunk, MUSE_AUDIO_CHUNK) == ESP_OK;
+#if CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST
+        read_time += esp_timer_get_time() - read_at;
+        captured_blocks += captured;
+#endif
         call_input(&c);   /* UP permits the last syllable; DOWN invalidates this read */
         int64_t now = esp_timer_get_time();
         muse_voice_call_ev_t ev;
@@ -2077,7 +2102,12 @@ static void run_call(bool ptt, size_t waking_chunks)
                    !aec &&
 #endif
                    muse_vc_gate_mic_open(&c.gate, now);
-        if (mic) mic = muse_voice_call_audio(s_chunk, MUSE_AUDIO_CHUNK);
+        if (mic) {
+            mic = muse_voice_call_audio(s_chunk, MUSE_AUDIO_CHUNK);
+#if CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST
+            rejected_blocks += !mic;
+#endif
+        }
 #if CONFIG_MUSE_VOICE_SOFTWARE_AEC
         /* AEC sends its cleaned frames below, so `mic` is false in this mode.
          * Audio the call may not take (a server hold, say) reaches AEC as
@@ -2120,13 +2150,59 @@ static void run_call(bool ptt, size_t waking_chunks)
             muse_vc_gate_flush(&c.gate, now);
         }
         if (n) muse_vc_gate_playout(&c.gate, out, n, now, CALL_SPEAKER_LAG_US);
+#if CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST
+        int64_t write_start = esp_timer_get_time();
+#endif
         esp_err_t written = muse_audio_write(n ? out : silence, n ? n : MUSE_AUDIO_CHUNK);
-#if CONFIG_LV_USE_SNAPSHOT
+#if CONFIG_LV_USE_SNAPSHOT || CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST
         int64_t write_at = esp_timer_get_time();
         if (last_write && n && write_at - last_write > longest_write_gap) longest_write_gap = write_at - last_write;
         if (!n && !c.hung_up && !muse_vc_gate_mic_open(&c.gate, now)) ++empty_during_speech;
         if (written != ESP_OK) ++write_errors;
         last_write = write_at;
+#if CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST
+        write_time += write_at - write_start;
+        if (write_at - sample_window >= 5000000) {
+            ESP_LOGI(TAG, "audio budget ms: wall=%u read=%u write=%u capture=%u rejected=%u",
+                     (unsigned)((write_at - sample_window) / 1000), (unsigned)(read_time / 1000),
+                     (unsigned)(write_time / 1000), captured_blocks * 20, rejected_blocks * 20);
+            sample_window = write_at;
+            read_time = write_time = 0;
+            captured_blocks = rejected_blocks = 0;
+        }
+        if (measure && written == ESP_OK) {
+            if (!measure_start && n && muse_vc_peak(out, n) >= MUSE_VC_AUDIBLE_PEAK) {
+                measure_start = write_at;
+                printf("@playout start\n");
+                fflush(stdout);
+            }
+            if (measure_start) {
+                /* Bin by samples submitted to the codec. DMA callbacks can
+                 * bunch consecutive writes on the same wall-clock tick. */
+                for (size_t i = 0; i < (n ? n : MUSE_AUDIO_CHUNK) && envelope_bins < sizeof(envelope); ++i) {
+                    const int32_t sample = n ? out[i] : 0;
+                    bin_energy += (uint32_t)(sample * sample);
+                    if (++bin_samples == MUSE_AUDIO_CHUNK) {
+                        float db = 10.0f * log10f((float)bin_energy / (MUSE_AUDIO_CHUNK * 32768.0f * 32768.0f) + 1e-10f);
+                        envelope[envelope_bins++] = db < -84.0f ? 0 : (uint8_t)(84.0f + db);
+                        bin_energy = bin_samples = 0;
+                    }
+                }
+                if (envelope_bins == sizeof(envelope)) {
+                    char hex[sizeof(envelope) * 2 + 1];
+                    static const char digits[] = "0123456789abcdef";
+                    for (size_t i = 0; i < sizeof(envelope); ++i) {
+                        hex[2 * i] = digits[envelope[i] >> 4];
+                        hex[2 * i + 1] = digits[envelope[i] & 15];
+                    }
+                    hex[sizeof(hex) - 1] = 0;
+                    printf("@playout levels %s\n", hex);
+                    fflush(stdout);
+                    measure = false;
+                }
+            }
+        }
+#endif
 #else
         (void)written;
 #endif
@@ -2176,7 +2252,7 @@ static void run_call(bool ptt, size_t waking_chunks)
         else if (ptt && status.reply_lost) muse_state_set_caption("Reply missed, hold to try again");
         if (c.hung_up && now > c.give_up) break;
     }
-#if CONFIG_LV_USE_SNAPSHOT
+#if CONFIG_LV_USE_SNAPSHOT || CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST
     ESP_LOGI(TAG, "playback timing: longest_write_gap_ms=%u empty_in_tail=%u write_errors=%u",
              (unsigned)(longest_write_gap / 1000), empty_during_speech, write_errors);
 #endif

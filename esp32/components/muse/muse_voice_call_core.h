@@ -192,6 +192,7 @@ typedef struct {
     int16_t piece[490];   /* one resampled piece of input (320 samples in) */
     size_t fill;
     uint64_t sent;     /* 24 kHz samples sent */
+    bool audible;      /* last complete append, same RMS floor as the Linux live client */
 } muse_vc_uplink_t;
 
 void muse_vc_uplink_init(muse_vc_uplink_t *u);
@@ -486,7 +487,7 @@ uint32_t muse_vc_call_lost(muse_vc_call_t *c, int64_t now_us);
 uint32_t muse_vc_call_poll(muse_vc_call_t *c, int64_t now_us);
 
 /* The admission record line (newline-terminated). device_id may be empty. */
-bool muse_vc_admission(const char *call_id, const char *device_id, bool greeting, char *out, size_t cap);
+bool muse_vc_admission(const char *call_id, const char *device_id, bool greeting, bool wearable, char *out, size_t cap);
 /* The capability offer that follows the admission record: the gadget ends the
  * call on a session_control stop (it drains playback, then sends end-call), so
  * Muse may end a call that way when the caller says goodbye, instead of a

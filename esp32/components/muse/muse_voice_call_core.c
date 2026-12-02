@@ -849,11 +849,18 @@ size_t muse_vc_uplink_push(muse_vc_uplink_t *u, const int16_t *pcm16, size_t n, 
             continue;
         }
         uint8_t bytes[MUSE_VC_FRAME * 2];
+        /* 300 RMS, in PCM16 units. Saturate once the threshold is reached so
+         * accumulation fits in 32 bits even on full-scale input. */
+        const uint32_t floor_energy = MUSE_VC_FRAME * 300u * 300u;
+        uint32_t energy = 0;
         for (size_t i = 0; i < MUSE_VC_FRAME; i++) {
-            uint16_t v = (uint16_t)u->frame[i];
+            int32_t sample = u->frame[i];
+            if (energy < floor_energy) energy += (uint32_t)(sample * sample);
+            uint16_t v = (uint16_t)sample;
             bytes[2 * i] = (uint8_t)v;
             bytes[2 * i + 1] = (uint8_t)(v >> 8);
         }
+        u->audible = energy >= floor_energy;
         size_t o = sizeof(APPEND_HEAD) - 1;
         memcpy(line, APPEND_HEAD, o);
         o += muse_vc_b64_encode(bytes, sizeof(bytes), line + o);
@@ -1766,7 +1773,7 @@ uint32_t muse_vc_call_poll(muse_vc_call_t *c, int64_t now_us)
     }
 }
 
-bool muse_vc_admission(const char *call_id, const char *device_id, bool greeting, char *out, size_t cap)
+bool muse_vc_admission(const char *call_id, const char *device_id, bool greeting, bool wearable, char *out, size_t cap)
 {
     char id[MUSE_VC_CALL_ID_MAX * 6];
     char dev[MUSE_VC_ID_MAX * 6];
@@ -1774,9 +1781,10 @@ bool muse_vc_admission(const char *call_id, const char *device_id, bool greeting
         return false;
     }
     int n = snprintf(out, cap,
-                     "{\"type\":\"hatch.voice.call.start\",\"call_id\":\"%s\",\"call_media_type\":\"audio\","
-                     "\"device\":\"mcu-wearable\"%s%s%s,\"proactive_greeting_enabled\":%s}\n",
-                     id, dev[0] ? ",\"device_id\":\"" : "", dev, dev[0] ? "\"" : "", greeting ? "true" : "false");
+                     "{\"type\":\"hatch.voice.call.start\",\"call_id\":\"%s\",\"call_media_type\":\"audio\""
+                     "%s%s%s%s,\"proactive_greeting_enabled\":%s}\n",
+                     id, wearable ? ",\"device\":\"mcu-wearable\"" : "",
+                     dev[0] ? ",\"device_id\":\"" : "", dev, dev[0] ? "\"" : "", greeting ? "true" : "false");
     return n > 0 && (size_t)n < cap;
 }
 

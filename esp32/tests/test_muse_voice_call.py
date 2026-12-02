@@ -305,6 +305,12 @@ class VoiceCallCore(unittest.TestCase):
             'device': 'mcu-wearable', 'proactive_greeting_enabled': False})
         self.assertEqual(json.loads(self.run_mode('admission', 'a"b', 'x\\y', 0))['device_id'], 'x\\y')
 
+    def test_tabletop_call_uses_standard_profile_and_preserves_device_id(self):
+        record = json.loads(self.run_mode('admission', 'call-1', 'echoear-1', 0, 0))
+        self.assertEqual(record, {'type': 'hatch.voice.call.start', 'call_id': 'call-1',
+                                  'call_media_type': 'audio', 'device_id': 'echoear-1',
+                                  'proactive_greeting_enabled': False})
+
     def test_end_call_body(self):
         wall = 1791527758123
         body = json.loads(self.run_mode('endcall', 'call-1', 'thread-1', wall, 61500))

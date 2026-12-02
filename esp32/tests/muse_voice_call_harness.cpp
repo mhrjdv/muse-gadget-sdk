@@ -911,6 +911,26 @@ static void idle(void)
     char text[96];
     expect_event(MUSE_VOICE_CALL_EV_ENDED, text);
     assert(!strcmp(text, "CALL ENDED: ALL QUIET"));
+    /* A slow server may send no VAD events while the caller is speaking.
+     * A second hands-free call stays live on real uplink audio, then ends on silence. */
+    id = live_call();
+    for (int i = 0; i < 60 * 25; ++i) {
+        mic(640);
+        poll(1, 40000);
+    }
+    assert(end_call_id() < id);
+    mic(320);   /* finish the pending 40 ms append after Q16 resampling */
+    poll();
+    assert(count("send", id) == 60 * 25);
+    for (int i = 0; i < 46 * 25 && end_call_id() < id; ++i) {
+        mic(640, 5);  /* a quiet mic still streams but does not postpone idle */
+        poll(1, 40000);
+    }
+    assert(end_call_id() > id);
+    serve_ending(id);
+    expect_event(MUSE_VOICE_CALL_EV_ENDED, text);
+    assert(!strcmp(text, "CALL ENDED: ALL QUIET"));
+
     /* Audible speech does count: a minute of it keeps the call up. */
     id = live_call();
     for (int i = 0; i < 60 * 25; i++) {

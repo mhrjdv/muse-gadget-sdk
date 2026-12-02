@@ -147,3 +147,16 @@ checked on hardware.
 The simplified two-microphone stereo capture path has no four-slot TDM or
 acoustic echo cancellation integration. No battery, IMU, SD, or software
 power-latch behavior is claimed.
+
+## Tested realtime voice build
+
+The voice6 profile adds native Wi-Fi calls on the OSTB EchoEar-2ST. On the awake home screen, tap the microphone once to open a call, speak while the mic ring is visible, and tap again to hang up. Holding from idle records a voice note.
+
+To build this profile from `esp32/` with ESP-IDF v6.0.3, use a fresh build directory.
+
+```sh
+idf.py -B build-echoear-realtime -DIDF_TARGET=esp32s3 \
+  '-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;devices/sdkconfig.muse;devices/sdkconfig.muse-ostb-echoear-2st;devices/sdkconfig.muse-ostb-echoear-2st-realtime' build
+```
+
+The [voice6 archive](firmware/ostb-echoear-2st/echoear-2st-voice6.zip) contains the exact tested app, the bootloader and partition layout used with it, initial OTA data, ESP-IDF flash arguments, the component lockfile, and SHA-256 checksums. The app identifies itself as `1.0.0+g5de5b371.voice6`. See the recovery and hardware identification instructions above before installation. The [latency study](ostb-echoear-2st-voice-latency.md) documents the hardware trials, including the long-delay outlier.

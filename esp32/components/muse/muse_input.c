@@ -2197,6 +2197,14 @@ static bool console_command(char *line, bool whole)
         }
         return true;
     }
+#if CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST && CONFIG_MUSE_REALTIME_VOICE
+    if (!s_line_wireless && !strcmp(line, "playout.measure")) {
+        muse_voice_measure_playout();
+        printf("@playout armed\n");
+        fflush(stdout);
+        return true;
+    }
+#endif
     if (!strcmp(line, "voice?")) {
         log_voice_where("voice?");
         return true;

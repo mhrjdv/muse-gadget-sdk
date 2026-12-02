@@ -232,6 +232,11 @@ static unsigned s_duplicate_audio, s_retired_audio;
 static uint32_t s_pcm_written;
 static std::atomic<uint32_t> s_spoken_frames{0};
 static uint32_t s_bad_lines, s_bad_audio, s_dropped_audio, s_frames_out;
+static uint32_t s_audible_appends;
+static bool s_first_reply_audio;
+static uint32_t s_wire_bytes, s_peak_queue;
+static int64_t s_meter_us;
+static int64_t s_last_voiced_us, s_endpoint_us;   /* session task, current hands-free turn */
 
 static int64_t now_us(void)
 {
@@ -649,6 +654,8 @@ static bool run(uint32_t acts, bool allow_stop_drain = true)
                  s_call.call_id, muse_vc_end_caption(s_call.reason), (now - s_call.start_us) / 1e6,
                  (unsigned)s_frames_out, (unsigned)s_dropped_audio, (unsigned)s_bad_audio, (unsigned)s_bad_lines,
                  (unsigned)s_lines.skipped);
+        if (!s_ptt) ESP_LOGI(TAG, "mic uplink: %u appends, %u above quiet floor",
+                             (unsigned)(s_up.sent / MUSE_VC_FRAME), (unsigned)s_audible_appends);
         s_media_id = s_end_id = 0;
         emit(MUSE_VOICE_CALL_EV_ENDED, why);
     }
@@ -1029,8 +1036,16 @@ static void play(const muse_vc_event_t &ev, int64_t now)
         s_dropped_audio++;
         return;
     }
+    if (audible && s_first_reply_audio && s_last_voiced_us) {
+        ESP_LOGI(TAG, "reply audio: %d ms after last voiced upload; %d ms after server endpoint",
+                 (int)((now - s_last_voiced_us) / 1000),
+                 s_endpoint_us ? (int)((now - s_endpoint_us) / 1000) : -1);
+        s_first_reply_audio = false;
+    }
     s_last_pcm_us = now;
     s_pcm_written += xStreamBufferSend(s_out, s_pcm, bytes, 0) / sizeof(int16_t);
+    size_t queued = xStreamBufferBytesAvailable(s_out);
+    if (queued > s_peak_queue) s_peak_queue = (uint32_t)queued;
     s_frames_out++;
 }
 
@@ -1043,6 +1058,13 @@ static void on_line(void *ctx, const char *line, size_t len)
         return;
     }
     int64_t now = now_us();
+    if (!s_ptt && ev.kind == MUSE_VC_EV_SPEECH_STOPPED) {
+        s_first_reply_audio = true;
+        s_endpoint_us = now;
+        ESP_LOGI(TAG, "server detected end of speech");
+    } else if (!s_ptt && ev.kind == MUSE_VC_EV_INPUT_SUPPRESSED) {
+        ESP_LOGI(TAG, "server suppressed microphone input");
+    }
     if (ev.kind == MUSE_VC_EV_AUDIO) {
         play(ev, now);
         return;
@@ -1250,6 +1272,12 @@ static bool pump_mic(int64_t now)
             if (!muse_session_call_send(s_media_id, reinterpret_cast<const uint8_t *>(s_append), len, false)) {
                 return false;
             }
+            if (s_up.audible) {
+                if (!s_audible_appends) ESP_LOGI(TAG, "first voiced microphone upload");
+                ++s_audible_appends;
+                s_last_voiced_us = now_us();
+                muse_vc_call_activity(&s_call, s_last_voiced_us);
+            }
             lines++;
         }
     }
@@ -1274,7 +1302,14 @@ static bool begin_call(uint32_t gen)
     muse_vc_uuid(rnd, id);
     char admission[MUSE_VC_ADMISSION_MAX];
     const char *device = muse_voice_call_device_id();
-    if (!muse_vc_admission(id, device ? device : "", GREETING, admission, sizeof(admission)) ||
+    // EchoEar is a tabletop speaker. Its manually opened call uses the standard
+    // audio profile; the wearable hint can suppress a directly addressed turn (#344).
+#if CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST
+    constexpr bool wearable = false;
+#else
+    constexpr bool wearable = true;
+#endif
+    if (!muse_vc_admission(id, device ? device : "", GREETING, wearable, admission, sizeof(admission)) ||
         strlcat(admission, MUSE_VC_CAPABILITY_OFFER, sizeof(admission)) >= sizeof(admission)) {
         emit(MUSE_VOICE_CALL_EV_ENDED, "CALL FAILED");
         return true;
@@ -1299,7 +1334,10 @@ static bool begin_call(uint32_t gen)
     s_acts = 0;
     s_drop = false;
     s_end_was_sent = s_end_final = false;
-    s_bad_lines = s_bad_audio = s_dropped_audio = s_frames_out = 0;
+    s_bad_lines = s_bad_audio = s_dropped_audio = s_frames_out = s_audible_appends = 0;
+    s_last_voiced_us = s_endpoint_us = s_meter_us = 0;
+    s_wire_bytes = s_peak_queue = 0;
+    s_first_reply_audio = true;
     char path[96];
     snprintf(path, sizeof(path), "/voice/realtime?call_id=%s", id);
     s_media_id = muse_session_call_open(true, path, "application/x-ndjson; charset=utf-8", admission, false);
@@ -1407,6 +1445,18 @@ bool muse_voice_call_poll(void)
     }
     int64_t now = now_us();
     take_commands(now);
+    if (!s_ptt && s_call.state == MUSE_VC_LIVE && now - s_meter_us >= 5000000) {
+        // Cumulative media duration and payload bytes on the session clock.
+        // No audio, transcript, endpoint or user identifier leaves this diagnostic.
+        s_meter_us = now;
+        ESP_LOGI(TAG, "media clock: live_ms=%u mic_ms=%u pcm_ms=%u rx_kib=%u queue_peak_ms=%u",
+                 (unsigned)((now - s_call.live_us) / 1000),
+                 (unsigned)(s_up.sent * 1000 / MUSE_VC_WIRE_RATE),
+                 (unsigned)(s_pcm_written / (MUSE_VC_MIC_RATE / 1000)),
+                 (unsigned)(s_wire_bytes / 1024),
+                 (unsigned)(s_peak_queue / (2 * MUSE_VC_MIC_RATE / 1000)));
+        s_peak_queue = 0;
+    }
     take(muse_vc_call_poll(&s_call, now));
     uint32_t acts = s_acts;
     s_acts = 0;
@@ -1498,6 +1548,7 @@ void muse_voice_call_data(int64_t id, const uint8_t *data, size_t len)
         return;
     }
     if (id == s_media_id) {
+        s_wire_bytes += (uint32_t)len;
         muse_vc_lines_feed(&s_lines, data, len, on_line, nullptr, nullptr);
     } else if (id == s_end_id) {
         size_t take = len < sizeof(s_end_body) - 1 - s_end_len ? len : sizeof(s_end_body) - 1 - s_end_len;

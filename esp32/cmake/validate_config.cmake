@@ -53,6 +53,11 @@ endif()
 if((NOT CONFIG_LWIP_TCP_SND_BUF_DEFAULT EQUAL 16384 OR
     NOT CONFIG_LWIP_TCP_WND_DEFAULT EQUAL 16384) AND
    NOT CONFIG_HOMEHUB_PIPELINE_BENCH AND
+   NOT (CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST AND CONFIG_MUSE_REALTIME_VOICE AND
+        CONFIG_SPIRAM AND NOT CONFIG_SPIRAM_IGNORE_NOTFOUND AND CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP AND
+        CONFIG_LWIP_TCP_SND_BUF_DEFAULT EQUAL 65535 AND CONFIG_LWIP_TCP_WND_DEFAULT EQUAL 65535 AND
+        CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM EQUAL 4 AND CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM GREATER_EQUAL 64 AND
+        CONFIG_LWIP_TCP_RECVMBOX_SIZE GREATER_EQUAL 64 AND CONFIG_LWIP_TCP_OOSEQ_MAX_PBUFS EQUAL 8) AND
    NOT (CONFIG_IDF_TARGET_ESP32C5 AND CONFIG_SPIRAM AND CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP AND
         CONFIG_LWIP_TCP_OOSEQ_MAX_PBUFS GREATER 0 AND
         CONFIG_LWIP_TCP_OOSEQ_MAX_PBUFS LESS_EQUAL 12 AND
@@ -71,7 +76,7 @@ if((NOT CONFIG_LWIP_TCP_SND_BUF_DEFAULT EQUAL 16384 OR
         NOT CONFIG_HOMEHUB_TUNNEL AND CONFIG_LWIP_TCP_SND_BUF_DEFAULT EQUAL 5760 AND
         CONFIG_LWIP_TCP_WND_DEFAULT EQUAL 5760))
     message(FATAL_ERROR
-        "ESP32 Device SDK requires TCP send buffer and receive window 16384 (up to 65535 on the C5 with PSRAM, CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP, 64+ dynamic RX buffers, a 64+ entry TCP receive mailbox and 1-12 out-of-order segments, or up to 98304 as in sdkconfig.defaults.esp32c5, adding window scaling, PSRAM required at boot, 96+ dynamic RX buffers and a 96+ entry mailbox; 5760 on the no-tunnel Cardputer ADV and AI Passport) for DMA headroom. ${GADGET_CONFIG_REGEN_HINT}")
+        "ESP32 Device SDK requires TCP send buffer and receive window 16384 (up to 65535 on the C5 with PSRAM, CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP, 64+ dynamic RX buffers, a 64+ entry TCP receive mailbox and 1-12 out-of-order segments, or up to 98304 as in sdkconfig.defaults.esp32c5, adding window scaling, PSRAM required at boot, 96+ dynamic RX buffers and a 96+ entry mailbox; 65535 on the realtime EchoEar with its PSRAM network profile; 5760 on the no-tunnel Cardputer ADV and AI Passport) for DMA headroom. ${GADGET_CONFIG_REGEN_HINT}")
 endif()
 
 # Both watchdogs on in every BLE gadget profile (the overlays that turn on

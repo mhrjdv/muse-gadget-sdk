@@ -72,6 +72,10 @@
 #include "freertos/stream_buffer.h"
 #include "freertos/task.h"
 #include "lwip/sockets.h"
+#include "../../main/ws_mask.h"
+#if CONFIG_HOMEHUB_FAST_GCM
+#include "../../main/fast_gcm.h"
+#endif
 
 extern "C" {
 #include "cJSON.h"
@@ -101,6 +105,7 @@ extern "C" {
 using namespace musegadgets::noise::core;
 
 static const char *TAG = "muse_chat_session";
+static constexpr size_t WS_HEADROOM = 16;
 
 #define NOISE_PATH "/v1/noise"
 #define NOISE_PORT 443
@@ -429,6 +434,22 @@ static constexpr bool kNoNet = true;
 static constexpr bool kNoNet = false;
 #endif
 
+#if CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST && CONFIG_MUSE_REALTIME_VOICE
+/* All fields belong to the chat session task. Times are wall time and include I/O waits. */
+static struct { int64_t seal, send, recv, open, dispatch, pump, since; } s_cost;
+template<typename F>
+static auto timed_work(int64_t &total, F action) -> decltype(action())
+{
+    int64_t start = now_us();
+    auto result = action();
+    total += now_us() - start;
+    return result;
+}
+#define VOICE_TIMED(stage, expr) timed_work(s_cost.stage, [&]() { return (expr); })
+#else
+#define VOICE_TIMED(stage, expr) (expr)
+#endif
+
 static bool write_all(esp_tls_t *tls, const void *buf, size_t len)
 {
     if (kNoNet) {
@@ -478,7 +499,9 @@ static bool read_all(esp_tls_t *tls, uint8_t *buf, size_t len)
     return true;
 }
 
-static bool ws_send_binary(esp_tls_t *tls, const uint8_t *payload, size_t len)
+/* Scratch storage has room for the longest masked header before the payload.
+ * Submit the complete frame to TLS together, including for large voice appends. */
+static bool ws_send_binary(esp_tls_t *tls, uint8_t *payload, size_t len)
 {
     uint8_t hdr[14];
     size_t hl;
@@ -501,22 +524,9 @@ static bool ws_send_binary(esp_tls_t *tls, const uint8_t *payload, size_t len)
     uint32_t key = esp_random();
     memcpy(hdr + hl, &key, 4);
     hl += 4;
-    if (!write_all(tls, hdr, hl)) {
-        return false;
-    }
-    const uint8_t *mk = reinterpret_cast<const uint8_t *>(&key);
-    uint8_t chunk[512];
-    for (size_t off = 0; off < len;) {
-        size_t n = len - off < sizeof(chunk) ? len - off : sizeof(chunk);
-        for (size_t i = 0; i < n; i++) {
-            chunk[i] = payload[off + i] ^ mk[(off + i) & 3];
-        }
-        if (!write_all(tls, chunk, n)) {
-            return false;
-        }
-        off += n;
-    }
-    return true;
+    ws_mask_inplace(payload, len, reinterpret_cast<const uint8_t *>(&key));
+    memcpy(payload - hl, hdr, hl);
+    return write_all(tls, payload - hl, hl + len);
 }
 
 static bool ws_send_ping(esp_tls_t *tls)
@@ -717,9 +727,10 @@ static int ws_upgrade(esp_tls_t *tls, const char *vm_id, const char *token)
 
 static bool noise_handshake(conn_t *c)
 {
-    ByteSpan out(c->ws, ClientSession::kMaxOutboundWebSocketPayloadSize);
+    uint8_t *payload = c->ws + WS_HEADROOM;
+    ByteSpan out(payload, ClientSession::kMaxOutboundWebSocketPayloadSize);
     auto m1 = c->session->WriteHandshakeMessage1(out);
-    if (!m1.ok() || !ws_send_binary(c->tls, c->ws, m1.size())) {
+    if (!m1.ok() || !ws_send_binary(c->tls, payload, m1.size())) {
         ESP_LOGE(TAG, "handshake msg1 failed");
         return false;
     }
@@ -737,7 +748,7 @@ static bool noise_handshake(conn_t *c)
     }
     /* The owner's msg3 payload is an empty protobuf; the bearer header authenticated us. */
     auto m3 = c->session->WriteHandshakeMessage3(ConstByteSpan(), out);
-    if (!m3.ok() || !ws_send_binary(c->tls, c->ws, m3.size())) {
+    if (!m3.ok() || !ws_send_binary(c->tls, payload, m3.size())) {
         ESP_LOGE(TAG, "handshake msg3 failed");
         return false;
     }
@@ -746,10 +757,11 @@ static bool noise_handshake(conn_t *c)
 
 static bool flush_outbound(conn_t *c)
 {
+    uint8_t *payload = c->ws + WS_HEADROOM;
     while (c->session->HasOutboundWebSocketPayload()) {
-        auto r = c->session->WriteNextOutboundWebSocketPayload(
-            ByteSpan(c->ws, ClientSession::kMaxOutboundWebSocketPayloadSize));
-        if (!r.ok() || !ws_send_binary(c->tls, c->ws, r.size())) {
+        auto r = VOICE_TIMED(seal, c->session->WriteNextOutboundWebSocketPayload(
+            ByteSpan(payload, ClientSession::kMaxOutboundWebSocketPayloadSize)));
+        if (!r.ok() || !VOICE_TIMED(send, ws_send_binary(c->tls, payload, r.size()))) {
             ESP_LOGE(TAG, "send failed");
             return false;
         }
@@ -886,6 +898,9 @@ static void disconnect(const char *why)
     if (!kNoNet && s_conn.tls) {
         ESP_LOGI(TAG, "disconnect: %s", why);
         esp_tls_conn_destroy(s_conn.tls);
+#if CONFIG_HOMEHUB_FAST_GCM
+        fast_gcm_forget_all();   // wipe key-derived tables when this voice session ends
+#endif
     }
     if (s_conn.session) {
         s_conn.session->~ClientSession();
@@ -1046,6 +1061,15 @@ static bool connect_once(char *err, size_t err_cap, int *http_status)
              cfg.client_session ? ", last session offered" : "");
     tls_resume_keep(c.tls);
 #endif
+    int fd = -1;
+    if (esp_tls_get_conn_sockfd(c.tls, &fd) != ESP_OK || fd < 0) {
+        strlcpy(err, "Socket error", err_cap);
+        return false;
+    }
+    int one = 1;
+    if (lwip_setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one)) != 0) {
+        ESP_LOGW(TAG, "TCP_NODELAY unavailable on voice session");
+    }
     int status = ws_upgrade(c.tls, s_vm.vm_id, s_vm.vm_token);
     *http_status = status;
     if (status != 101) {
@@ -1061,7 +1085,7 @@ static bool connect_once(char *err, size_t err_cap, int *http_status)
     c.crypto = mem ? new (mem) PsaCryptoBackend() : nullptr;
     mem = c.crypto ? psram_alloc(sizeof(ClientSession)) : nullptr;
     c.session = mem ? new (mem) ClientSession(*c.crypto) : nullptr;
-    c.ws = static_cast<uint8_t *>(psram_alloc(ClientSession::kMaxOutboundWebSocketPayloadSize));
+    c.ws = static_cast<uint8_t *>(psram_alloc(WS_HEADROOM + ClientSession::kMaxOutboundWebSocketPayloadSize));
     c.rx = static_cast<uint8_t *>(psram_alloc(SCRATCH));
     c.tf = static_cast<uint8_t *>(psram_alloc(SCRATCH));
     c.sr = static_cast<uint8_t *>(psram_alloc(SCRATCH));
@@ -1073,11 +1097,6 @@ static bool connect_once(char *err, size_t err_cap, int *http_status)
     }
     if (!noise_handshake(&c)) {
         strlcpy(err, "Noise handshake failed", err_cap);
-        return false;
-    }
-    int fd = -1;
-    if (esp_tls_get_conn_sockfd(c.tls, &fd) != ESP_OK || fd < 0) {
-        strlcpy(err, "Socket error", err_cap);
         return false;
     }
     lwip_fcntl(fd, F_SETFL, lwip_fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
@@ -2685,7 +2704,7 @@ static bool poll_socket(void)
             return true;   /* the voice task is behind on the call's audio */
         }
 #endif
-        ssize_t n = ws_recv(s_conn.tls, s_conn.rx, SCRATCH, false);
+        ssize_t n = VOICE_TIMED(recv, ws_recv(s_conn.tls, s_conn.rx, SCRATCH, false));
         if (n == -2) {
             return true;
         }
@@ -2697,15 +2716,15 @@ static bool poll_socket(void)
         if (n == -3) {
             continue;
         }
-        auto in = s_conn.session->ProcessInboundWebSocketPayload(ConstByteSpan(s_conn.rx, n),
+        auto in = VOICE_TIMED(open, s_conn.session->ProcessInboundWebSocketPayload(ConstByteSpan(s_conn.rx, n),
                                                                  ByteSpan(s_conn.tf, SCRATCH),
                                                                  ByteSpan(s_conn.sr, SCRATCH),
-                                                                 Span<HeaderView>(hdrs, 16));
+                                                                 Span<HeaderView>(hdrs, 16)));
         if (!in.ok()) {
             ESP_LOGW(TAG, "inbound frame: %s", in.status.str());
             return false;
         }
-        if (in.frame_status == InboundFrameStatus::Complete && !on_frame(in.frame)) {
+        if (in.frame_status == InboundFrameStatus::Complete && !VOICE_TIMED(dispatch, on_frame(in.frame))) {
             return false;
         }
         if (!s_connected) {
@@ -2886,7 +2905,27 @@ static void hatch_task(void *arg)
             }
         }
 #if CONFIG_MUSE_REALTIME_VOICE
-        if (!muse_voice_call_poll()) {
+#if CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST
+        const int64_t checkpoint = now_us();
+        if (!call_busy() || !s_cost.since || checkpoint - s_cost.since >= 5000000) {
+            if (call_busy() && s_cost.since && checkpoint - s_cost.since >= 5000000) {
+                ESP_LOGI(TAG, "session budget ms: wall=%u pump=%u seal=%u tls_tx=%u tls_rx=%u open=%u dispatch=%u dma_free=%u",
+                         (unsigned)((checkpoint - s_cost.since) / 1000), (unsigned)(s_cost.pump / 1000),
+                         (unsigned)(s_cost.seal / 1000), (unsigned)(s_cost.send / 1000),
+                         (unsigned)(s_cost.recv / 1000), (unsigned)(s_cost.open / 1000),
+                         (unsigned)(s_cost.dispatch / 1000),
+                         (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+#if CONFIG_HOMEHUB_FAST_GCM
+                unsigned fast, fallback;
+                fast_gcm_counts(&fast, &fallback);
+                ESP_LOGI(TAG, "authenticated GCM operations: accelerated=%u fallback=%u", fast, fallback);
+#endif
+            }
+            s_cost = {};
+            s_cost.since = call_busy() ? checkpoint : 0;
+        }
+#endif
+        if (!VOICE_TIMED(pump, muse_voice_call_poll())) {
             drop_connection("call send failed");
             continue;
         }
