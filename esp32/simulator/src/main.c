@@ -45,6 +45,10 @@
 #include "muse_settings_ui.h"
 #include "muse_subs.h"
 #include "muse_ui.h"
+#if CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST && CONFIG_MUSE_REALTIME_VOICE
+#include "muse_voice.h"
+#include "muse_voice_call.h"
+#endif
 #include "muse_options.h"
 #include "mg_haptic_test.h"
 #include "esp_heap_caps.h"
@@ -91,7 +95,7 @@ static void usage(FILE *out, const char *argv0)
             "  image=RRGGBB|hide  (a test picture drawn through muse_ui_image_*)\n"
             "  bench.out=true|false (the bench switch on for the central: \"Bench\" in the top row)\n"
             "  talk=both|screen|button (Settings > Talk)\n"
-            "  call=true|false    (a Wi-Fi voice call: muse_voice_in_call, muted reply captions)\n"
+            "  call=true|false|working    (a Wi-Fi voice call: muse_voice_in_call, muted reply captions)\n"
             "  call=asked|end|idle|connecting|live|ended|failed|available|unavailable (Live call)\n"
             "  tap=X,Y            (a finger down and up there)\n"
             "  sdk_token=true|false (false: a gadget without its SDK token)\n"
@@ -859,6 +863,11 @@ static bool apply_setting(const char *key, const char *value, bool real_time)
     if (!strcmp(key, "link")) {
         return set_link(value);
     }
+    if (!strcmp(key, "call") && !strcmp(value, "working")) {
+        sim_services_set_working();
+        muse_state_set_mode(MUSE_MODE_THINKING);
+        return true;
+    }
     if (!strcmp(key, "call") && parse_bool(value, &flag)) {
         sim_services_set_call(flag);
         return true;
@@ -1037,6 +1046,18 @@ static bool apply_setting(const char *key, const char *value, bool real_time)
     }
     if (!strcmp(key, "dump")) {
         lv_timer_handler();
+#if MUSE_ECHOEAR_DEVANAGARI
+        if (!strcmp(value, "controls")) {
+            printf("@controls call=%d mic_muted=%d speaker=%d\n", muse_voice_in_call(),
+                   muse_voice_call_mic_muted(), muse_settings_speaker_on());
+            return true;
+        }
+        if (!strcmp(value, "script")) {
+            extern void muse_deva_report(void);
+            muse_deva_report();
+            return true;
+        }
+#endif
         printf("@page %s\n", muse_settings_ui_page_name());
         dump_labels(lv_screen_active());
         if (!strcmp(value, "all") || !strcmp(value, "every")) {

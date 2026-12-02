@@ -181,6 +181,15 @@ if(CONFIG_MUSE_ENABLED)
         list(APPEND srcs "avatar/muse_pixel.c")
     elseif(CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST AND CONFIG_MUSE_REALTIME_VOICE AND NOT CONFIG_MUSE_GADGET_BLE_AUDIO)
         list(APPEND srcs "../../avatar/echoear/companion.c")
+        file(GLOB echoear_type CONFIGURE_DEPENDS "${COMPONENT_DIR}/../../avatar/echoear/local_type/*.c")
+        if(echoear_type)
+            list(APPEND srcs ${echoear_type})
+            set_property(SOURCE "muse_lang.c" APPEND PROPERTY COMPILE_DEFINITIONS MUSE_ECHOEAR_TYPE=1)
+        endif()
+        file(GLOB echoear_movie CONFIGURE_DEPENDS "${COMPONENT_DIR}/../../avatar/echoear/motion_data.inc")
+        if(echoear_movie)
+            set_property(SOURCE "../../avatar/echoear/companion.c" APPEND PROPERTY COMPILE_DEFINITIONS MUSE_ECHOEAR_MOVIE=1)
+        endif()
         set_property(SOURCE "muse_ui.c" APPEND PROPERTY COMPILE_DEFINITIONS MUSE_ECHOEAR_COMPANION=1)
     else()
         list(APPEND srcs "../../avatar/muse_pixel.c")
@@ -389,6 +398,11 @@ idf_component_register(
     REQUIRES esp_driver_gpio esp_driver_i2c
     PRIV_REQUIRES ${muse_priv_requires}
 )
+
+if(CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST AND CONFIG_MUSE_REALTIME_VOICE AND NOT CONFIG_MUSE_GADGET_BLE_AUDIO)
+    include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/echoear_devanagari.cmake")
+    muse_echoear_devanagari(${COMPONENT_LIB})
+endif()
 
 if(CONFIG_MUSE_UI_FREEINK)
     # FreeInk's board profile, for the panel and its pins. PUBLIC: FreeInk's

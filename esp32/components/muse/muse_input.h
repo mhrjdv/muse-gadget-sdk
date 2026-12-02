@@ -126,6 +126,7 @@ void muse_input_user_touch(void);
 
 /* LVGL microphone press/release edges; handled by the existing input task. */
 void muse_input_touch_talk(bool pressed);
+void muse_input_end_live_call(void);   /* handset tap in an open EchoEar call */
 /* A board's own touch went down (a hold on the face that may talk): the pairing prompt's showing then, for the press
  * it may report later (MUSE_BTN_TALK_HELD). muse_input_touch_talk(true) notes its own. */
 void muse_input_touch_down(void);

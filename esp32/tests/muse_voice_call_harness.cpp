@@ -3115,6 +3115,20 @@ static void caption_not_utf8(void)
 
 static void hands_free_playout(void)
 {
+    muse_vc_playout_edge_t edge{};
+    int16_t piece[80];
+    std::fill_n(piece, 80, -32000);
+    muse_vc_fill_playout(&edge, piece, 40, 48);
+    assert(piece[0] == -1000 && piece[31] == -32000 && piece[39] == -32000);
+    assert(piece[40] == -31000 && piece[47] == -24000);
+    muse_vc_fill_playout(&edge, piece, 0, 40);  // finish the release across a block boundary
+    assert(piece[0] == -23000 && piece[23] == 0 && piece[39] == 0);
+    std::fill_n(piece, 80, 32000);
+    muse_vc_fill_playout(&edge, piece, 80, 80);
+    assert(piece[0] == 1000 && piece[31] == 32000 && piece[79] == 32000);
+    piece[0] = -32768;
+    muse_vc_fill_playout(&edge, piece, 80, 80);
+    assert(piece[0] == -32768);  // never filter continuous real PCM
     int64_t id = live_call();
     int16_t pcm[640];
     bool flushed;
@@ -3124,6 +3138,10 @@ static void hands_free_playout(void)
     line(id, cavd_id(15000, "a"));   /* an older reply trails the newer one */
     auto legacy = b64(std::vector<int16_t>(960, 17000));
     line(id, R"({"type":"response.output_audio.delta","delta":")" + legacy + R"("})");
+#if CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST
+    assert(muse_voice_call_read_paced(pcm, 640, &flushed) == 0);  // 80 ms, below the five-block reserve
+    poll(1, 101000);
+#endif
     assert(muse_voice_call_read_paced(pcm, 640, &flushed) == 640);
     assert(muse_vc_peak(pcm, 640) <= 5100);
     assert(muse_voice_call_read_paced(pcm, 640, &flushed) == 640);
@@ -3132,7 +3150,58 @@ static void hands_free_playout(void)
     line(id, cavd_id(10000, "b"));
     assert(muse_voice_call_read_paced(pcm, 640, &flushed) == 0);
     poll(1, 61000);
+#if CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST
+    assert(muse_voice_call_read_paced(pcm, 640, &flushed) == 0);
+    poll(1, 40000);
+#endif
     assert(muse_voice_call_read_paced(pcm, 640, &flushed) == 640);   /* isolated final packet */
+    muse_voice_call_end();
+    serve_ending(id);
+    expect_event(MUSE_VOICE_CALL_EV_ENDED);
+#if CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST
+    id = live_call();
+    /* Three 40 ms packets establish a cushion; the next one arrives 80 ms
+     * later than its normal slot. Each 20 ms codec request still receives PCM. */
+    for (int tick = 0; tick <= 10; ++tick) {
+        if (tick == 0 || tick == 2 || tick == 4 || tick == 10)
+            line(id, cavd_id(4000, "steady"));
+        size_t n = muse_voice_call_read_paced(pcm, 320, &flushed);
+        assert(!flushed && n == (tick < 4 ? 0u : 320u));
+        if (n) assert(muse_vc_peak(pcm, n) > 3900);
+        poll(1, 20000);
+    }
+    muse_voice_call_end();
+    serve_ending(id);
+    expect_event(MUSE_VOICE_CALL_EV_ENDED);
+#endif
+}
+
+static void local_mute(void)
+{
+    int64_t id = live_call();
+    uint32_t old = muse_voice_call_capture_epoch();
+    int16_t block[320];
+    for (auto &v : block) v = 8000;
+    assert(muse_voice_call_audio(block, 320));
+    poll();   /* a partial append already belongs to the session */
+    mic(960);   /* additional old speech still in the queue */
+    muse_voice_call_set_mic_muted(true);
+    assert(muse_voice_call_mic_muted() && !muse_voice_call_capture_allowed(old));
+    assert(!muse_voice_call_audio(block, 320));
+    poll();
+    assert(count("send", id) == 0);
+    line(id, cavd(8000));  /* the speaker continues even with the mic muted */
+    assert(read_all() == 640);
+    muse_voice_call_set_mic_muted(false);   /* both edges before the producer acknowledges */
+    assert(!muse_voice_call_capture_allowed(old));
+    assert(!muse_voice_call_audio(block, 320));
+    uint32_t fresh = muse_voice_call_capture_epoch();
+    poll();
+    assert(muse_voice_call_capture_allowed(fresh) && count("send", id) == 0);
+    mic(640, 0);
+    poll();
+    auto peaks = append_peaks(id);
+    assert(peaks.size() == 1 && peaks[0] == 0);
     muse_voice_call_end();
     serve_ending(id);
     expect_event(MUSE_VOICE_CALL_EV_ENDED);
@@ -3160,7 +3229,7 @@ int main(int argc, char **argv)
                                     ptt_stop_paced_eof_ack, ptt_stop_paced_output_only, ptt_stop_no_progress_deadline,
                                     ptt_stop_paced_interrupts, hands_free_working,
                                     hands_free_interrupted_settle, hands_free_early_media_and_keep_cap, long_call_captions, hands_free_playout, caption_waits_for_speaker,
-                                    caption_not_utf8 };
+                                    caption_not_utf8, local_mute };
     int which = atoi(argv[1]);
     if (which < 0 || which >= (int)(sizeof(cases) / sizeof(cases[0]))) {
         return 2;

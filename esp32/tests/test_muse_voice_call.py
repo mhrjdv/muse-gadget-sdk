@@ -358,7 +358,7 @@ class VoiceCallSession(unittest.TestCase):
              'ptt_stop_paced_ack_only', 'ptt_stop_paced_ack_eof', 'ptt_stop_paced_eof_ack', 'ptt_stop_paced_output_only',
              'ptt_stop_no_progress_deadline', 'ptt_stop_paced_interrupts', 'hands_free_working',
              'hands_free_interrupted_settle', 'hands_free_early_media_and_keep_cap', 'long_call_captions', 'hands_free_playout', 'caption_waits_for_speaker',
-             'caption_not_utf8']
+             'caption_not_utf8', 'local_mute']
 
     @classmethod
     def setUpClass(cls):
@@ -603,6 +603,9 @@ class VoiceCallSession(unittest.TestCase):
 
     def test_cleanup_tries_are_bounded(self):
         self.run_case('cleanup_bounded')
+
+    def test_local_mute_fences_pending_and_partial_microphone_audio(self):
+        self.run_case('local_mute')
 
     def test_cleanup_expires(self):
         self.run_case('cleanup_expires')

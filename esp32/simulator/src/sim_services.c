@@ -28,10 +28,15 @@
 #include "muse_voice.h"
 
 /* The preview drives modes directly; it has no call transport. */
-static bool s_in_call;
+static bool s_in_call, s_working;
+#if CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST && CONFIG_MUSE_REALTIME_VOICE
+static bool s_mic_muted;
+bool muse_voice_call_mic_muted(void) { return s_mic_muted; }
+void muse_voice_call_set_mic_muted(bool muted) { s_mic_muted = muted; }
+#endif
 bool muse_voice_in_call(void) { return s_in_call; }
 bool muse_voice_reply_waiting(void) { return false; }
-muse_voice_view_t muse_voice_call_view(void) { return s_in_call ? MUSE_VOICE_VIEW_SPEAKING : MUSE_VOICE_VIEW_NONE; }
+muse_voice_view_t muse_voice_call_view(void) { return s_working ? MUSE_VOICE_VIEW_WORKING : s_in_call ? MUSE_VOICE_VIEW_SPEAKING : MUSE_VOICE_VIEW_NONE; }
 
 #define SIM_DEFAULT_NAME "MuseGadget-SIM001"
 #define SIM_DEFAULT_SSID "Muse Simulator"
@@ -302,9 +307,21 @@ bool muse_input_take_touch_tap(void)
     return false;
 }
 
+void muse_input_end_live_call(void)
+{
+    sim_services_set_call(false);
+    muse_state_set_mode(MUSE_MODE_IDLE);
+}
+
+void sim_services_set_working(void) { sim_services_set_call(true); s_working = true; }
+
 void sim_services_set_call(bool on)
 {
     s_in_call = on;
+    s_working = false;
+#if CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST && CONFIG_MUSE_REALTIME_VOICE
+    if (!on) s_mic_muted = false;
+#endif
 }
 
 #if CONFIG_MUSE_UI_THEME

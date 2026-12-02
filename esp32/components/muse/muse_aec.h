@@ -30,4 +30,5 @@ size_t muse_aec_feed(muse_aec_t *aec, const int16_t *mic,
                      const int16_t *played, size_t played_frames);
 /* Valid until the next feed or stop. */
 int16_t *muse_aec_output(muse_aec_t *aec);
+void muse_aec_reset_mic(muse_aec_t *aec);
 void muse_aec_stop(muse_aec_t *aec);

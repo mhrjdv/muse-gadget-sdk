@@ -16,6 +16,7 @@
 
 #include "muse_aec.h"
 
+#include <math.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -48,11 +49,20 @@ struct muse_aec {
     int16_t *ref_delay;
     size_t used;
     size_t delay_slot;
+    unsigned discard;
+#if CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST
+    double mic_energy, clean_energy;
+    unsigned echo_blocks;
+#endif
 };
 
 void muse_aec_stop(muse_aec_t *a)
 {
     if (!a) return;
+#if CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST
+    if (a->echo_blocks) ESP_LOGI(TAG, "reference-active blocks=%u mic-to-clean attenuation=%.1f dB",
+                                  a->echo_blocks, 10*log10((a->mic_energy+1)/(a->clean_energy+1)));
+#endif
     if (a->handle) aec_destroy(a->handle);
     free(a->mic_frame);
     free(a->ref_frame);
@@ -88,6 +98,13 @@ fail:
     return NULL;
 }
 
+void muse_aec_reset_mic(muse_aec_t *a)
+{
+    if (!a) return;
+    memset(a->mic_frame, 0, AEC_FRAME * sizeof(int16_t));
+    a->discard = 2;   /* consume partial and overlapping analysis windows across the mute boundary */
+}
+
 int16_t *muse_aec_output(muse_aec_t *a)
 {
     return a ? a->out_frame : NULL;
@@ -109,9 +126,27 @@ size_t muse_aec_feed(muse_aec_t *a, const int16_t *mic,
         a->used += take;
         offset += take;
         if (a->used == AEC_FRAME) {
+#if CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST
+            int64_t ref_power = 0, mic_power = 0;
+            for (int i=0; i<AEC_FRAME; i+=8) {
+                ref_power += (int32_t)a->ref_frame[i] * a->ref_frame[i];
+                mic_power += (int32_t)a->mic_frame[i] * a->mic_frame[i];
+            }
+#endif
             aec_process(a->handle, a->mic_frame, a->ref_frame, a->out_frame);
+#if CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST
+            if (ref_power > (AEC_FRAME / 8) * 300 * 300) {
+                int64_t clean_power = 0;
+                for (int i=0; i<AEC_FRAME; i+=8)
+                    clean_power += (int32_t)a->out_frame[i] * a->out_frame[i];
+                a->mic_energy += mic_power;
+                a->clean_energy += clean_power;
+                ++a->echo_blocks;
+            }
+#endif
             a->used = 0;
-            result = AEC_FRAME;
+            if (a->discard) --a->discard;
+            else result = AEC_FRAME;
         }
     }
     memset(old_ref, 0, MUSE_AUDIO_CHUNK * sizeof(int16_t));

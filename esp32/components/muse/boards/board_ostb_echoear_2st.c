@@ -210,6 +210,10 @@ static lv_display_t *display_start(lv_indev_t **touch)
     }
 
     esp_lv_adapter_config_t adapter_cfg = ESP_LV_ADAPTER_DEFAULT_CONFIG();
+#if CONFIG_MUSE_REALTIME_VOICE && CONFIG_MUSE_VOICE_SOFTWARE_AEC
+    adapter_cfg.task_stack_size = 16 * 1024;   /* also shapes Indic captions */
+#endif
+    /* Let audio preempt the display. Leave the network core to receive and decode replies. */
     adapter_cfg.task_core_id = MUSE_UI_CORE;
     adapter_cfg.task_priority = MUSE_UI_PRIORITY;
     if (esp_lv_adapter_init(&adapter_cfg) != ESP_OK) {
@@ -241,6 +245,9 @@ static lv_display_t *display_start(lv_indev_t **touch)
     lv_indev_set_type(*touch, LV_INDEV_TYPE_POINTER);
     lv_indev_set_display(*touch, disp);
     lv_indev_set_read_cb(*touch, touch_read);
+#if CONFIG_MUSE_REALTIME_VOICE
+    lv_timer_set_period(lv_indev_get_read_timer(*touch), 12);
+#endif
     if (esp_lv_adapter_start() != ESP_OK) {
         return NULL;
     }

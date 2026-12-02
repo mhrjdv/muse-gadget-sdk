@@ -6,11 +6,21 @@
 #include <stddef.h>
 #include <string.h>
 
+uint32_t muse_pixel_accent(muse_mode_t mode)
+{
+    return mode == MUSE_MODE_ERROR ? 0xffa7a7 : 0xf1f4f7;
+}
+
+uint32_t muse_pixel_working_accent(void) { return muse_pixel_accent(MUSE_MODE_THINKING); }
+
+#if MUSE_ECHOEAR_MOVIE
+#include "motion.h"
+#else
 #include "atlas.inc"
 
-enum { ART_SIZE = 192, TILE_SIZE = 8, COLS = ART_SIZE / TILE_SIZE, MAP_MAX = 512 };
+enum { ART_SIZE = 360, TILE_SIZE = 8, COLS = ART_SIZE / TILE_SIZE, MAP_MAX = 512 };
 static uint16_t palette[sizeof(inks) / 4];
-static uint8_t coord[MAP_MAX];
+static uint16_t coord[MAP_MAX];
 static int side, face = FACE_IDLE, previous = -1;
 static bool repaint = true;
 static uint32_t background = UINT32_MAX;
@@ -29,19 +39,6 @@ void muse_pixel_set_background(uint32_t rgb)
     }
     repaint = true;
 }
-
-uint32_t muse_pixel_accent(muse_mode_t mode)
-{
-    switch (mode) {
-    case MUSE_MODE_LISTENING: return 0x9bd9bd;
-    case MUSE_MODE_THINKING: return 0xe3c28e;
-    case MUSE_MODE_SPEAKING: return 0xa4d4dc;
-    case MUSE_MODE_ERROR: return 0xebaa9c;
-    default: return 0xdce6dc;
-    }
-}
-
-uint32_t muse_pixel_working_accent(void) { return muse_pixel_accent(MUSE_MODE_THINKING); }
 
 void muse_pixel_render(const muse_pose_t *p)
 {
@@ -65,7 +62,7 @@ void muse_pixel_render(const muse_pose_t *p)
 void muse_pixel_set_size(int px)
 {
     side = px < 1 ? 1 : px > MAP_MAX ? MAP_MAX : px;
-    for (int i = 0; i < side; ++i) coord[i] = (uint8_t)(i * ART_SIZE / side);
+    for (int i = 0; i < side; ++i) coord[i] = (uint16_t)(i * ART_SIZE / side);
     repaint = true;
 }
 
@@ -128,3 +125,5 @@ void muse_pixel_scale(uint16_t *dst, int stride, int x0, int x1, int y0, int y1)
         }
     }
 }
+
+#endif

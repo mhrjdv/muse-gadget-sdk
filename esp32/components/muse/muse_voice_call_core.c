@@ -797,6 +797,28 @@ size_t muse_vc_resample(muse_vc_resampler_t *r, const int16_t *in, size_t n, int
     return o;
 }
 
+void muse_vc_fill_playout(muse_vc_playout_edge_t *edge, int16_t *pcm, size_t received, size_t frames)
+{
+    enum { ramp = MUSE_VC_MIC_RATE * 2 / 1000 };
+    for (size_t at = 0; at < frames;) {
+        bool real = at < received;
+        size_t end = real && received < frames ? received : frames;
+        if (edge->received != real) {
+            edge->received = real;
+            edge->origin = edge->last;
+            edge->remaining = ramp;
+        }
+        while (at < end && edge->remaining) {
+            int weight = (int)--edge->remaining;
+            int sample = real ? pcm[at] : 0;
+            pcm[at++] = (int16_t)((edge->origin * weight + sample * (ramp - weight)) / ramp);
+        }
+        if (!real) memset(pcm + at, 0, (end - at) * sizeof(*pcm));
+        edge->last = pcm[end - 1];
+        at = end;
+    }
+}
+
 int muse_vc_peak(const int16_t *pcm, size_t n)
 {
     int peak = 0;

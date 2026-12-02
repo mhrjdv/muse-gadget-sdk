@@ -100,6 +100,9 @@
 #include "muse_latest_reply.h"
 #endif
 #include "muse_voice.h"
+#if CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST && CONFIG_MUSE_REALTIME_VOICE
+#include "muse_voice_call.h"
+#endif
 #include "muse_wakeword_glue.h"
 #include "muse_wifi.h"
 #if CONFIG_MUSE_VIDEO
@@ -402,6 +405,14 @@ static void post(muse_ptt_t type, bool wake)
     }
 
 }
+
+#if CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST && CONFIG_MUSE_REALTIME_VOICE
+void muse_input_end_live_call(void)
+{
+    if (muse_voice_in_call()) post(MUSE_PTT_END_CALL, false);
+}
+#endif
+
 
 static bool update_power(void);
 
@@ -2198,6 +2209,46 @@ static bool console_command(char *line, bool whole)
         return true;
     }
 #if CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST && CONFIG_MUSE_REALTIME_VOICE
+#if MUSE_ECHOEAR_DEVANAGARI
+    if (!s_line_wireless && !strcmp(line, "face.script?")) {
+        extern void muse_deva_report(void);
+        muse_deva_report();
+        fflush(stdout);
+        return true;
+    }
+    if (!s_line_wireless && (!strcmp(line, "face.test=hindi") || !strcmp(line, "face.test=marathi") || !strcmp(line, "face.test=clear"))) {
+        if (!muse_voice_in_call()) {
+            bool clear = line[10] == 'c';
+            const char *sample = line[10] == 'h' ? "नमस्ते! क्षितिज पर क्या दिख रहा है?" :
+                                                   "नमस्कार! मी मराठीत उत्तर देत आहे.";
+            muse_state_set_mode(clear ? MUSE_MODE_IDLE : MUSE_MODE_SPEAKING);
+            muse_state_set_caption("%s", clear ? "" : sample);
+        }
+        return true;
+    }
+#endif
+    if (!s_line_wireless && !strcmp(line, "face.motion?")) {
+        /* A custom avatar or a build without the local clips has no movie counters. */
+        extern void muse_echoear_motion_report(void) __attribute__((weak));
+        if (muse_echoear_motion_report) muse_echoear_motion_report();
+        else printf("@face.motion unavailable\n");
+        fflush(stdout);
+        return true;
+    }
+    if (!s_line_wireless && !strcmp(line, "call.mic?")) {
+        printf("@call.mic active=%d muted=%d capture=%d\n", muse_voice_in_call(),
+               muse_voice_call_mic_muted(), muse_mic_ring_on());
+        fflush(stdout);
+        return true;
+    }
+    if (!s_line_wireless && !strcmp(line, "aec.measure")) {
+        if (!muse_voice_in_call()) {
+            muse_voice_measure_echo();
+            printf("@aec queued\n");
+        } else printf("@aec busy\n");
+        fflush(stdout);
+        return true;
+    }
     if (!s_line_wireless && !strcmp(line, "playout.measure")) {
         muse_voice_measure_playout();
         printf("@playout armed\n");

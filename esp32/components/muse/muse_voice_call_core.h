@@ -185,6 +185,15 @@ size_t muse_vc_resample_bound(int in_rate, int out_rate, size_t n);
 size_t muse_vc_resample(muse_vc_resampler_t *r, const int16_t *in, size_t n, int16_t *out);
 int muse_vc_peak(const int16_t *pcm, size_t n);
 
+/* Zero-initialize per call. Join received PCM and transport-inserted silence
+ * over 2 ms. Contiguous PCM and natural pauses pass through at unity gain. */
+typedef struct {
+    int16_t last, origin;
+    unsigned remaining;
+    bool received;
+} muse_vc_playout_edge_t;
+void muse_vc_fill_playout(muse_vc_playout_edge_t *edge, int16_t *pcm, size_t received, size_t frames);
+
 /* Mic (16 kHz) -> append lines (24 kHz, MUSE_VC_FRAME samples each). */
 typedef struct {
     muse_vc_resampler_t up;

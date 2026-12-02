@@ -60,3 +60,4 @@ void sim_haptics_poll(void);
 extern unsigned sim_stubs_settings_writes;
 
 void sim_services_set_call(bool on);
+void sim_services_set_working(void);

@@ -636,6 +636,8 @@ The ESP32 Device SDK is licensed under the Apache License, Version 2.0, found
 in [`LICENSE`](../LICENSE), except for these third-party files, which keep
 their upstream licenses:
 
+- The [EchoEar Devanagari glyphs and layout tables](avatar/echoear/devanagari) use Noto Sans Devanagari under [SIL OFL 1.1](avatar/echoear/devanagari/OFL.txt).
+- The [EchoEar text shaper](cmake/echoear_devanagari.cmake) uses HarfBuzz under its [upstream license notices](licenses/harfbuzz.txt).
 - [`components/minimp3/include/minimp3.h`](components/minimp3), the MP3
   decoder, is CC0-1.0. See [`components/minimp3/LICENSE`](components/minimp3/LICENSE).
 - [`components/muse/muse_icons_gen.h`](components/muse/muse_icons_gen.h), the

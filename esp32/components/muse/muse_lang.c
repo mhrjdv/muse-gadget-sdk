@@ -610,8 +610,18 @@ const char *muse_lang_menu(const char *en)
 }
 
 #if !CONFIG_MUSE_UI_FREEINK
+#if MUSE_ECHOEAR_TYPE
+LV_FONT_DECLARE(muse_optimistic_14)
+LV_FONT_DECLARE(muse_optimistic_16)
+LV_FONT_DECLARE(muse_optimistic_20)
+#endif
 const lv_font_t *muse_lang_montserrat(const lv_font_t *font)
 {
+#if MUSE_ECHOEAR_TYPE
+    if (font == &lv_font_montserrat_14) return &muse_optimistic_14;
+    if (font == &lv_font_montserrat_16 || font == &lv_font_unscii_16) return &muse_optimistic_16;
+    if (font == &lv_font_montserrat_20) return &muse_optimistic_20;
+#endif
     return font;
 }
 #endif
@@ -655,7 +665,11 @@ const lv_font_t *muse_lang_label_font(const char *text, const lv_font_t *plain)
     }
 #endif
     (void)text;
+#if MUSE_ECHOEAR_TYPE
+    return muse_lang_montserrat(plain);
+#else
     return plain;
+#endif
 }
 #endif
 

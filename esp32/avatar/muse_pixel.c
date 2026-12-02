@@ -1213,6 +1213,9 @@ void muse_pixel_render(const muse_pose_t *p)
     memcpy(previous_arms, arms, sizeof(arms));
     previous_mode = mode;
     previous_t = p->t;
+#ifdef MUSE_PIXEL_POSE_OBSERVER
+    MUSE_PIXEL_POSE_OBSERVER(j, arms, feet);   /* offline native-resolution asset baker */
+#endif
     draw_avatar(&j, arms, feet);
 
     /* ---- face ---- */

@@ -133,14 +133,18 @@ static const char *TAG = "muse_ui";
 #define VOLUME_HINT_HOLD_MS 450
 #define VOLUME_HINT_FADE_MS 250
 
-#define COLOR_DIM 0x8b84a8
-#define COLOR_CAPTION 0xd8d2ff
+#include "muse_echoear_style.h"
+#if MUSE_ECHOEAR_DEVANAGARI
+#include "caption.h"
+#endif
+#define COLOR_DIM (ECHOEAR_CALL_BUTTON ? ECHO_MUTED : 0x8b84a8)
+#define COLOR_CAPTION (ECHOEAR_CALL_BUTTON ? ECHO_TEXT : 0xd8d2ff)
 #define COLOR_RING_BG 0x140f22
-#define COLOR_METER_OFF 0x1d1733
-#define COLOR_ACCENT 0xa77dff
+#define COLOR_METER_OFF (ECHOEAR_CALL_BUTTON ? ECHO_RULE : 0x1d1733)
+#define COLOR_ACCENT (ECHOEAR_CALL_BUTTON ? ECHO_LINK : 0xa77dff)
 #define COLOR_DOT_OFF 0x464646   /* white on, #464646 off */
 #define COLOR_DOT_ON 0xffffff
-#define COLOR_LIT 0xf2efff
+#define COLOR_LIT (ECHOEAR_CALL_BUTTON ? ECHO_TEXT : 0xf2efff)
 #define SETTINGS_TICK_S 0.25f
 #define MENU_IDLE_CLOSE_MS 30000   /* an idle menu closes after 30 s */
 #define STUCK_PRESS_MS 60000       /* a touch held this long stops counting as activity */
@@ -489,15 +493,15 @@ static void set_pair_ok(pair_ok_t card)
 static lv_obj_t *s_upd_bar;   /* the update's bar, made at the first update (none before) */
 static lv_obj_t *s_canvas;
 static lv_obj_t *s_mic_icon;
-#if CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST && CONFIG_MUSE_REALTIME_VOICE && !CONFIG_MUSE_GADGET_BLE_AUDIO
-#define ECHOEAR_CALL_BUTTON 1
-#else
-#define ECHOEAR_CALL_BUTTON 0
-#endif
-enum { CALL_BUTTON_HEIGHT = 44, CALL_BUTTON_BOTTOM = 34, DOCK_SPEAKER_X = 65 };
-#define COMPANION_INK 0x101918u
-#define COMPANION_MUTED 0x95aaa0u
+enum { CALL_BUTTON_HEIGHT = 48, CALL_BUTTON_BOTTOM = 34, DOCK_SPEAKER_X = 65 };
+#define COMPANION_INK 0x000000u
+#define COMPANION_MUTED ECHO_MUTED
 static lv_obj_t *s_handset, *s_call_text;
+#if ECHOEAR_CALL_BUTTON
+#include "muse_voice_call.h"
+static lv_obj_t *s_call_mute, *s_call_mic, *s_mute_slash;
+static int s_shown_call_mute = -1;
+#endif
 static int s_button_in_call = -1;
 
 static lv_obj_t *s_ptt_hint, *s_spk_hint, *s_pwr_hint;
@@ -527,6 +531,9 @@ static lv_obj_t *s_reply_lbl;   /* full layout: the reply's page while answering
 static lv_obj_t *s_review_position;
 #endif
 static lv_obj_t *s_meter[METER_SEGS];
+#if ECHOEAR_CALL_BUTTON
+static lv_obj_t *s_meter_track;
+#endif
 static lv_obj_t *s_speaker;
 static lv_obj_t *s_speaker_icon;
 static lv_obj_t *s_aux_icon;
@@ -987,15 +994,110 @@ static void on_touch_mic(lv_event_t *e)
     }
 }
 
+#if ECHOEAR_CALL_BUTTON
+static void sync_call_mute(void)
+{
+    bool muted = muse_voice_call_mic_muted();
+    if (!s_call_mute || s_shown_call_mute == (int)muted) return;
+    s_shown_call_mute = muted;
+    lv_obj_set_flag(s_mute_slash, LV_OBJ_FLAG_HIDDEN, !muted);
+    lv_obj_set_style_bg_color(s_call_mute, lv_color_hex(muted ? ECHO_TEXT : ECHO_SURFACE), 0);
+    color_mic(s_call_mic, muted ? ECHO_INK : ECHO_TEXT);
+}
+
+static void show_speaker(bool on);
+
+/* One action on lift, owned by the button where the real touch began.
+ * PRESS_LOCK keeps a drag from arming a neighbouring button on the way out. */
+static void on_call_control(lv_event_t *e)
+{
+    static lv_obj_t *down;
+    static lv_point_t origin;
+    lv_obj_t *button = lv_event_get_current_target(e);
+    lv_event_code_t code = lv_event_get_code(e);
+    if (button == s_mic_icon && (s_touch_talk_down || (code == LV_EVENT_PRESSED && !muse_voice_in_call()))) {
+        down = NULL;
+        on_touch_mic(e);   /* idle tap to call, hold to record a voice note */
+        return;
+    }
+    lv_indev_t *input = lv_indev_active();
+    if (!input) return;
+    lv_point_t point;
+    lv_indev_get_point(input, &point);
+    if (code == LV_EVENT_PRESSED) {
+        down = muse_input_talk_ok(muse_touch_real()) ? button : NULL;
+        origin = point;
+        return;
+    }
+    if (down != button) return;
+    if (code == LV_EVENT_PRESS_LOST || !lv_obj_hit_test(button,&point) ||
+        abs(point.x-origin.x) > 18 || abs(point.y-origin.y) > 18) {
+        down = NULL;
+        return;
+    }
+    if (code != LV_EVENT_CLICKED) return;
+    down = NULL;
+    if (!muse_input_talk_ok(muse_touch_real())) return;
+    if (button == s_speaker) {
+        bool on = !muse_settings_speaker_on();
+        muse_settings_set_speaker_on(on);
+        show_speaker(on);
+    } else if (muse_voice_in_call()) {
+        if (button == s_call_mute) {
+            muse_voice_call_set_mic_muted(!muse_voice_call_mic_muted());
+            sync_call_mute();
+        } else if (button == s_mic_icon) {
+            muse_input_end_live_call();
+        }
+    }
+}
+
+static void build_call_mute(lv_obj_t *face)
+{
+    s_call_mute = lv_button_create(face);
+    lv_obj_remove_style_all(s_call_mute);
+    lv_obj_set_size(s_call_mute, 52, CALL_BUTTON_HEIGHT);
+    lv_obj_align(s_call_mute, LV_ALIGN_BOTTOM_MID, -DOCK_SPEAKER_X, -CALL_BUTTON_BOTTOM);
+    lv_obj_set_style_radius(s_call_mute, CALL_BUTTON_HEIGHT / 2, 0);
+    lv_obj_set_style_bg_opa(s_call_mute, LV_OPA_COVER, 0);
+    lv_obj_set_ext_click_area(s_call_mute, 4);
+    lv_obj_set_style_bg_opa(s_call_mute, LV_OPA_70, LV_STATE_PRESSED);
+    lv_obj_remove_flag(s_call_mute, LV_OBJ_FLAG_SCROLLABLE);
+    s_call_mic = make_mic(s_call_mute, 19);
+    lv_obj_center(s_call_mic);
+    for (uint32_t i=0; i<lv_obj_get_child_count(s_call_mic); ++i)
+        lv_obj_remove_flag(lv_obj_get_child(s_call_mic,i), LV_OBJ_FLAG_CLICKABLE);
+    s_mute_slash = lv_obj_create(s_call_mute);
+    lv_obj_remove_style_all(s_mute_slash);
+    lv_obj_remove_flag(s_mute_slash, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(s_mute_slash, 2, 23);
+    lv_obj_set_style_bg_color(s_mute_slash, lv_color_hex(ECHO_INK), 0);
+    lv_obj_set_style_bg_opa(s_mute_slash, LV_OPA_COVER, 0);
+    lv_obj_set_style_transform_pivot_y(s_mute_slash, lv_pct(50), 0);
+    lv_obj_set_style_transform_rotation(s_mute_slash, -450, 0);
+    lv_obj_center(s_mute_slash);
+    lv_obj_add_event_cb(s_call_mute, on_call_control, LV_EVENT_ALL, NULL);
+    lv_obj_add_flag(s_call_mute, LV_OBJ_FLAG_HIDDEN);
+    s_shown_call_mute = -1;
+    sync_call_mute();
+}
+#endif
+
 /* Reuse the touch microphone's press/release handler so pairing confirmation,
  * tap to call and hold for a note all keep their normal input paths. */
 static void sync_call_button(bool in_call)
 {
     if (!s_call_text || s_button_in_call == (int)in_call) return;
     s_button_in_call = in_call;
-    lv_label_set_text_static(s_call_text, in_call ? "Hang up" : "Call");
+    lv_label_set_text_static(s_call_text, "Call");
+    lv_obj_set_flag(s_call_text, LV_OBJ_FLAG_HIDDEN, in_call);
+    lv_obj_set_width(s_mic_icon, in_call ? 60 : 120);
+    lv_obj_align(s_mic_icon, LV_ALIGN_BOTTOM_MID, in_call ? 0 : -25, -CALL_BUTTON_BOTTOM);
+#if ECHOEAR_CALL_BUTTON
+    lv_obj_set_flag(s_call_mute, LV_OBJ_FLAG_HIDDEN, !in_call);
+#endif
     lv_obj_set_style_transform_rotation(s_handset, in_call ? 2250 : 0, 0);
-    lv_obj_set_style_bg_color(s_mic_icon, lv_color_hex(in_call ? 0xe7aaa0 : 0xb7ddc5), 0);
+    lv_obj_set_style_bg_color(s_mic_icon, lv_color_hex(in_call ? ECHO_END : ECHO_ACTION), 0);
     if (s_ring) lv_obj_set_flag(s_ring, LV_OBJ_FLAG_HIDDEN, in_call);
 }
 
@@ -1005,18 +1107,21 @@ static lv_obj_t *make_call_button(lv_obj_t *face)
     lv_obj_remove_style_all(button);
     lv_obj_set_size(button, 120, CALL_BUTTON_HEIGHT);
     lv_obj_align(button, LV_ALIGN_BOTTOM_MID, -25, -CALL_BUTTON_BOTTOM);
-    lv_obj_set_style_radius(button, 15, 0);
+    lv_obj_set_style_radius(button, CALL_BUTTON_HEIGHT / 2, 0);
     lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_opa(button, LV_OPA_80, LV_STATE_PRESSED);
     lv_obj_set_flex_flow(button, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(button, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(button, 8, 0);
     lv_obj_remove_flag(button, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_text_font(button, &lv_font_montserrat_16, 0);
-    lv_obj_set_style_text_color(button, lv_color_hex(0x21342d), 0);
+    lv_obj_set_style_text_font(button, muse_lang_montserrat(&lv_font_montserrat_16), 0);
+    lv_obj_set_style_text_color(button, lv_color_hex(0xffffff), 0);
     s_handset = lv_label_create(button);
     s_call_text = lv_label_create(button);
     s_button_in_call = -1;
+#if ECHOEAR_CALL_BUTTON
+    build_call_mute(face);
+#endif
     lv_label_set_text_static(s_handset, LV_SYMBOL_CALL);
     lv_obj_set_style_transform_pivot_x(s_handset, lv_pct(50), 0);
     lv_obj_set_style_transform_pivot_y(s_handset, lv_pct(50), 0);
@@ -1042,7 +1147,11 @@ static void build_button_icons(lv_obj_t *face)
         for (uint32_t i = 0; i < lv_obj_get_child_count(s_mic_icon); i++) {
             lv_obj_remove_flag(lv_obj_get_child(s_mic_icon, i), LV_OBJ_FLAG_CLICKABLE);
         }
+#if ECHOEAR_CALL_BUTTON
+        lv_obj_add_event_cb(s_mic_icon, on_call_control, LV_EVENT_ALL, NULL);
+#else
         lv_obj_add_event_cb(s_mic_icon, on_touch_mic, LV_EVENT_ALL, NULL);
+#endif
     }
 
     /* Without touch the aux button opens the menu rather than sleeping. A board
@@ -1225,7 +1334,7 @@ static void set_caption_font(const char *caption)
 static lv_obj_t *make_label(lv_obj_t *parent, const lv_font_t *font, uint32_t color)
 {
     lv_obj_t *l = lv_label_create(parent);
-    lv_obj_set_style_text_font(l, font, 0);
+    lv_obj_set_style_text_font(l, ECHOEAR_CALL_BUTTON ? muse_lang_montserrat(font) : font, 0);
     muse_theme_set_style_text_color(l, lv_color_hex(color), 0);
     lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_text(l, "");
@@ -1236,12 +1345,13 @@ static void show_speaker(bool on)
 {
     /* Off is the one that stands out, like a lit flashlight button. */
     /* Muted: #8E2426, darker than the mic ring's red. */
-    muse_theme_set_style_bg_color(s_speaker, lv_color_hex(on ? (ECHOEAR_CALL_BUTTON ? 0x283934 : COLOR_METER_OFF) : 0x8e2426), 0);
-    muse_theme_set_style_text_color(s_speaker_icon, lv_color_hex(on ? (ECHOEAR_CALL_BUTTON ? 0xc0cfc4 : COLOR_DIM) : 0xffffff), 0);
+    muse_theme_set_style_bg_color(s_speaker, lv_color_hex(on ? (ECHOEAR_CALL_BUTTON ? ECHO_SURFACE : COLOR_METER_OFF) : (ECHOEAR_CALL_BUTTON ? ECHO_TEXT : 0x8e2426)), 0);
+    muse_theme_set_style_text_color(s_speaker_icon, lv_color_hex(on ? (ECHOEAR_CALL_BUTTON ? ECHO_TEXT : COLOR_DIM) : (ECHOEAR_CALL_BUTTON ? ECHO_INK : 0xffffff)), 0);
     lv_label_set_text(s_speaker_icon, on ? LV_SYMBOL_VOLUME_MAX : LV_SYMBOL_MUTE);
     s_shown_speaker = on;
 }
 
+#if !ECHOEAR_CALL_BUTTON
 static void set_speaker_size(void *obj, int32_t px)
 {
     lv_obj_set_size(obj, px, px);
@@ -1289,23 +1399,32 @@ static void on_speaker_event(lv_event_t *e)
     }
 }
 
+#endif
+
 /* Upper left by the status icons, where a thumb finds it without covering the reply. */
 static void build_speaker(lv_obj_t *face, int x, int y)
 {
     s_speaker = lv_obj_create(face);
     lv_obj_remove_style_all(s_speaker);
     int size = ECHOEAR_CALL_BUTTON ? CALL_BUTTON_HEIGHT : SPEAKER_PX;
-    lv_obj_set_size(s_speaker, size, size);
-    lv_obj_set_style_radius(s_speaker, ECHOEAR_CALL_BUTTON ? 14 : LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_size(s_speaker, ECHOEAR_CALL_BUTTON ? 52 : size, size);
+    lv_obj_set_style_radius(s_speaker, ECHOEAR_CALL_BUTTON ? CALL_BUTTON_HEIGHT / 2 : LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_opa(s_speaker, LV_OPA_COVER, 0);
     lv_obj_remove_flag(s_speaker, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_ext_click_area(s_speaker, ECHOEAR_CALL_BUTTON ? 3 : 12);   /* a fingertip is bigger than the circle */
+    lv_obj_set_ext_click_area(s_speaker, ECHOEAR_CALL_BUTTON ? 4 : 12);   /* a fingertip is bigger than the circle */
+#if ECHOEAR_CALL_BUTTON
+    lv_obj_add_flag(s_speaker, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_opa(s_speaker, LV_OPA_70, LV_STATE_PRESSED);
+    lv_obj_add_event_cb(s_speaker, on_call_control, LV_EVENT_ALL, NULL);
+#else
     static const lv_event_code_t EVENTS[] = { LV_EVENT_PRESSED, LV_EVENT_LONG_PRESSED, LV_EVENT_SHORT_CLICKED,
                                               LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST };
     for (size_t i = 0; i < sizeof(EVENTS) / sizeof(EVENTS[0]); i++) {
         lv_obj_add_event_cb(s_speaker, on_speaker_event, EVENTS[i], NULL);
     }
+#endif
     s_speaker_icon = make_label(s_speaker, ECHOEAR_CALL_BUTTON ? &lv_font_montserrat_16 : &lv_font_montserrat_28, COLOR_DIM);
+    lv_obj_remove_flag(s_speaker_icon, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_center(s_speaker_icon);
     if (ECHOEAR_CALL_BUTTON) lv_obj_align(s_speaker, LV_ALIGN_BOTTOM_MID, DOCK_SPEAKER_X, -CALL_BUTTON_BOTTOM);
     else lv_obj_align(s_speaker, LV_ALIGN_CENTER, x, y);
@@ -1409,7 +1528,7 @@ static void set_answer(int which)
         lv_obj_align(s_reply_lbl, LV_ALIGN_CENTER, 0, l->top + l->h / 2);
         lv_obj_set_style_text_align(s_reply_lbl, l->align, 0);
     }
-    move_muse(l ? l->px : s_canvas_px, l ? l->y : s_big_y);
+    if (!ECHOEAR_CALL_BUTTON) move_muse(l ? l->px : s_canvas_px, l ? l->y : s_big_y);
 }
 
 /* Whether a reply `w` px wide fits across the screen `y` px from the centre. */
@@ -1516,6 +1635,14 @@ static void layout_read(int size)
         /* Rim hints fix a narrow reading column; doubled letters wouldn't fit it. */
         l->scale = s_w >= 400 && !muse_board->rim_controls ? 2 : 1;
     }
+    if (ECHOEAR_CALL_BUTTON) {
+        int cw = lv_font_get_glyph_width(l->font, 'M', ' ');
+        int pitch = lv_font_get_line_height(l->font) + CAPTION_LINE_SPACE;
+        set_reply_box(l, 264 / cw, LV_MAX(1, 56 / pitch), 39, cw, pitch);
+        l->px = s_canvas_px;
+        l->y = s_big_y;
+        return;
+    }
     int ring_in = s_ring_in, top = s_read_top;
     int cw = lv_font_get_glyph_width(l->font, 'M', ' ') * l->scale;
     int pitch = (lv_font_get_line_height(l->font) + CAPTION_LINE_SPACE) * l->scale;
@@ -1566,7 +1693,7 @@ static void build_answer(lv_obj_t *face, int ring_in)
     l->font = font;
     l->own_font = ECHOEAR_CALL_BUTTON;
     l->scale = 1;
-    l->px = ECHOEAR_CALL_BUTTON ? 152 : MUSE_PX_W * cell;
+    l->px = ECHOEAR_CALL_BUTTON ? s_canvas_px : MUSE_PX_W * cell;
     l->y = s_big_y;
     l->align = LV_TEXT_ALIGN_CENTER;
     int h = 3 * pitch - CAPTION_LINE_SPACE;
@@ -1583,6 +1710,11 @@ static void build_answer(lv_obj_t *face, int ring_in)
         l->y -= art_bottom + 6 - l->top;   /* no room under Muse: it moves up */
     }
 
+    if (ECHOEAR_CALL_BUTTON) {
+        set_reply_box(l, 264 / cw, 2, 39, cw, pitch);
+        l->h = 56;
+        l->y = s_big_y;
+    }
     s_ring_in = ring_in;
     l = &s_answers[ANSWER_READ];
     int status_bottom = (muse_board->rim_controls ? 40 : 20 + s_dy) + 16 - s_h / 2;
@@ -2029,10 +2161,10 @@ static void build_screen(void)
     }
     if (ECHOEAR_CALL_BUTTON) cap_bottom = LV_MIN(cap_bottom, reply_bottom(CAPTION_W, ring_in));
     int cap_top = cap_bottom - cap_h;
-    int meter_y = ECHOEAR_CALL_BUTTON ? cap_top - 2 : cap_top - 6 - METER_SEG_PX / 2;
+    int meter_y = ECHOEAR_CALL_BUTTON ? s_h/2 - CALL_BUTTON_BOTTOM + 12 : cap_top - 6 - METER_SEG_PX / 2;
     int art_bottom = meter_y - METER_SEG_PX / 2 - 4;
     s_big_y = s_small ? 0 : art_bottom - (s_canvas_px / 2 - ART_BLANK_ROWS * (s_canvas_px / MUSE_PX_W));
-    if (ECHOEAR_CALL_BUTTON) s_big_y = -23;
+    if (ECHOEAR_CALL_BUTTON) s_big_y = -55;
     if (s_home) {
         s_big_y = s_hg.muse_y;
     }
@@ -2093,7 +2225,7 @@ static void build_screen(void)
     /* Sentence case in the UI font; the compact layout keeps its 8 px cell. */
     s_state_lbl = make_label(face, s_small ? &lv_font_unscii_8 : &lv_font_montserrat_20, 0xffffff);
     lv_obj_set_style_text_letter_space(s_state_lbl, s_small ? 1 : 0, 0);
-    lv_obj_align(s_state_lbl, LV_ALIGN_TOP_MID, 0, ECHOEAR_CALL_BUTTON ? 48 : muse_board->rim_controls ? 64 : s_small ? 22 : 40 + s_dy);
+    lv_obj_align(s_state_lbl, LV_ALIGN_TOP_MID, 0, ECHOEAR_CALL_BUTTON ? s_h - CALL_BUTTON_BOTTOM - CALL_BUTTON_HEIGHT - 32 : muse_board->rim_controls ? 64 : s_small ? 22 : 40 + s_dy);
     lv_obj_set_flag(s_state_lbl, LV_OBJ_FLAG_HIDDEN, s_small && !s_tall && s_h < 200);
 
     /* This gadget's own name, dim under the state while it's unpaired: with
@@ -2239,10 +2371,22 @@ static void build_screen(void)
     lv_obj_align(s_caption_lbl, LV_ALIGN_CENTER, 0, cap_top + cap_h / 2);
 
     /* Chunky level meter. */
-    int meter_w = ECHOEAR_CALL_BUTTON ? 5 : METER_SEG_PX;
+    int meter_w = ECHOEAR_CALL_BUTTON ? 6 : METER_SEG_PX;
     int span = METER_SEGS * (meter_w + METER_GAP_PX) - METER_GAP_PX;
+    lv_obj_t *meter_parent = face;
+#if ECHOEAR_CALL_BUTTON
+    s_meter_track = lv_obj_create(face);
+    lv_obj_remove_style_all(s_meter_track);
+    lv_obj_remove_flag(s_meter_track, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(s_meter_track, span + 16, 10);
+    lv_obj_set_style_radius(s_meter_track, 5, 0);
+    lv_obj_set_style_border_width(s_meter_track, 1, 0);
+    lv_obj_set_style_border_color(s_meter_track, lv_color_hex(ECHO_RULE), 0);
+    lv_obj_align(s_meter_track, LV_ALIGN_CENTER, 0, meter_y);
+    meter_parent = s_meter_track;
+#endif
     for (int i = 0; i < METER_SEGS; i++) {
-        lv_obj_t *seg = lv_obj_create(face);
+        lv_obj_t *seg = lv_obj_create(meter_parent);
         lv_obj_remove_style_all(seg);
         lv_obj_remove_flag(seg, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_set_size(seg, meter_w, ECHOEAR_CALL_BUTTON ? 3 : METER_SEG_PX);
@@ -2250,7 +2394,7 @@ static void build_screen(void)
         lv_obj_set_style_bg_opa(seg, LV_OPA_COVER, 0);
         muse_theme_set_style_bg_color(seg, lv_color_hex(COLOR_METER_OFF), 0);
         int x = -span / 2 + i * (meter_w + METER_GAP_PX) + meter_w / 2;
-        lv_obj_align(seg, LV_ALIGN_CENTER, x, meter_y);
+        lv_obj_align(seg, LV_ALIGN_CENTER, x, ECHOEAR_CALL_BUTTON ? 0 : meter_y);
         s_meter[i] = seg;
     }
 
@@ -2626,7 +2770,7 @@ static void update_control_hints(muse_mode_t mode)
     if (speaker_on != last_speaker) {
         last_speaker = speaker_on;
         set_control_icon(s_spk_hint, speaker_on ? MUSE_ICON_VOLUME_UP : MUSE_ICON_VOLUME_OFF,
-                         speaker_on ? 0x80bfff : 0x8e2426);   /* muted */
+                         speaker_on ? 0x80bfff : (ECHOEAR_CALL_BUTTON ? ECHO_TEXT : 0x8e2426));   /* muted */
     }
 }
 
@@ -2682,7 +2826,7 @@ static void build_overlays(void)
 #else
     const int latest = 0;
 #endif
-    s_ndots = s_tv ? latest + (s_home ? 3 : 2) : 0;
+    s_ndots = s_tv && !ECHOEAR_CALL_BUTTON ? latest + (s_home ? 3 : 2) : 0;
     muse_home_geom_t dg;
     muse_home_geom(s_w, s_h, muse_board->round, muse_board->corner_px, &dg);
     for (int i = 0; i < s_ndots; i++) {
@@ -2771,7 +2915,7 @@ static void build_overlays(void)
     lv_obj_set_style_pad_row(s_pair, s_small ? 4 : 10, 0);
     lv_obj_set_style_radius(s_pair, s_small ? 10 : 24, 0);
     lv_obj_set_style_bg_opa(s_pair, LV_OPA_COVER, 0);
-    muse_theme_set_style_bg_color(s_pair, lv_color_hex(0x1a1530), 0);
+    muse_theme_set_style_bg_color(s_pair, lv_color_hex(ECHOEAR_CALL_BUTTON ? ECHO_SURFACE : 0x1a1530), 0);
     muse_theme_set_style_border_color(s_pair, lv_color_hex(COLOR_ACCENT), 0);
     lv_obj_set_style_border_width(s_pair, 2, 0);
     lv_obj_remove_flag(s_pair, LV_OBJ_FLAG_SCROLLABLE);
@@ -3413,6 +3557,9 @@ static void update_status(muse_mode_t mode, float now)
 {
     bool call_button_active = ECHOEAR_CALL_BUTTON && muse_voice_in_call();
     if (ECHOEAR_CALL_BUTTON) sync_call_button(call_button_active);
+#if ECHOEAR_CALL_BUTTON
+    if (call_button_active) sync_call_mute();
+#endif
     uint32_t accent = muse_pixel_accent(mode);
     const char *name = mode == MUSE_MODE_IDLE ? s_idle_name : MODE_NAMES[mode];
     if (ECHOEAR_CALL_BUTTON) {
@@ -3422,6 +3569,9 @@ static void update_status(muse_mode_t mode, float now)
         else if (mode == MUSE_MODE_THINKING) name = "Thinking";
         else if (mode == MUSE_MODE_SPEAKING) name = "Speaking";
     }
+#if ECHOEAR_CALL_BUTTON
+    if (call_button_active && mode == MUSE_MODE_LISTENING && muse_voice_call_mic_muted()) name = "Mic muted";
+#endif
     if (mode == MUSE_MODE_THINKING && muse_voice_call_view() == MUSE_VOICE_VIEW_WORKING) {
         name = "Working";   /* sentence case, as MODE_NAMES */
         uint32_t working = muse_pixel_working_accent();
@@ -3497,6 +3647,11 @@ static void update_status(muse_mode_t mode, float now)
 
     /* The mic's meter; a reply's page has the room while answering. */
     bool meter = mode == MUSE_MODE_LISTENING;
+#if ECHOEAR_CALL_BUTTON
+    meter = call_button_active && ((mode == MUSE_MODE_LISTENING && !muse_voice_call_mic_muted()) ||
+                                   mode == MUSE_MODE_SPEAKING);
+    if (s_meter_track) lv_obj_set_flag(s_meter_track, LV_OBJ_FLAG_HIDDEN, !call_button_active);
+#endif
     set_meter_visible(meter);
     if (meter && !s_small && !s_home) {
         int lit = (int)lroundf(s_level * METER_SEGS);
@@ -3506,7 +3661,7 @@ static void update_status(muse_mode_t mode, float now)
                 /* Outer segments light last, like a centred VU. */
                 int rank = abs(2 * i - (METER_SEGS - 1)) / 2;
                 bool on = rank < (lit + 1) / 2;
-                muse_theme_set_style_bg_color(s_meter[i], lv_color_hex(on ? accent : ECHOEAR_CALL_BUTTON ? 0x2c4037 : COLOR_METER_OFF), 0);
+                muse_theme_set_style_bg_color(s_meter[i], lv_color_hex(on ? accent : ECHOEAR_CALL_BUTTON ? ECHO_RULE : COLOR_METER_OFF), 0);
             }
             s_shown_lit = lit;
             s_shown_accent = accent;
@@ -3593,6 +3748,12 @@ static void update_status(muse_mode_t mode, float now)
         if (lbl == s_caption_lbl && shown == caption) {
             muse_text_sentence_case(caption);   /* captions in sentence case; a reply's own text stays as written */
         }
+#if MUSE_ECHOEAR_DEVANAGARI
+        const lv_font_t *caption_face = answer >= 0 ? s_answers[answer].font :
+            muse_lang_montserrat(&lv_font_montserrat_16);
+        shown = muse_deva_caption(shown, &caption_face);
+        lv_obj_set_style_text_font(lbl, caption_face, 0);
+#endif
         if (answer >= 0 && muse_voice_in_call()) {
             shown = live_caption_tail(shown, &s_answers[answer], lv_obj_get_style_text_font(lbl, 0));
         }
@@ -3618,6 +3779,11 @@ static void update_status(muse_mode_t mode, float now)
             s_muse_up = shown[0] != '\0';
             move_muse(s_canvas_px, s_muse_up ? LONG_MUSE_TOP + s_canvas_px / 2 - s_h / 2 : s_big_y);
         }
+#if ECHOEAR_CALL_BUTTON
+        /* Keep the activity under the mascot until a live caption needs that space. */
+        /* The same fixed band holds activity or caption. Keep the portrait still. */
+        lv_obj_set_flag(s_state_lbl, LV_OBJ_FLAG_HIDDEN, shown[0] != 0);
+#endif
         /* The home shows captions in its state line (muse_home.c). */
         lv_obj_set_flag(lbl, LV_OBJ_FLAG_HIDDEN, !shown[0] || (s_home && lbl == s_caption_lbl));
         if (s_reply_lbl) {
@@ -3938,6 +4104,9 @@ static void frame_tick_body(void)
         .happy = muse_state_happiness(),
         .working = muse_voice_call_view() == MUSE_VOICE_VIEW_WORKING ? 1.0f : 0,
     };
+#if MUSE_ECHOEAR_COMPANION
+    if (muse_voice_call_view() == MUSE_VOICE_VIEW_CONNECTING) pose.mode = MUSE_MODE_BOOT;
+#endif
     bool render_builtin = true;
 #if CONFIG_MUSE_AVATAR_SYNC
 #if CONFIG_MUSE_AVATAR_ANIMATIONS

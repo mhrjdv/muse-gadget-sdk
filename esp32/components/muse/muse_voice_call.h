@@ -63,6 +63,12 @@ typedef enum {
 
 /* Set up, on Wi-Fi and with the session started: a tap can start a call. */
 bool muse_voice_call_ready(void);
+/* Per-call microphone mute. The capture loop brackets each read with this epoch;
+ * a mute/unmute pair across a read invalidates that block too. */
+void muse_voice_call_set_mic_muted(bool muted);
+bool muse_voice_call_mic_muted(void);
+uint32_t muse_voice_call_capture_epoch(void);
+bool muse_voice_call_capture_allowed(uint32_t epoch);
 /* Starts a call (a new one each time); MUSE_VOICE_CALL_EV_ENDED always follows. */
 void muse_voice_call_start(void);
 /* Starts a push-to-talk call, held (the press that starts it is the first

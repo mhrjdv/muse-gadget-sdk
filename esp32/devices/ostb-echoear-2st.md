@@ -169,18 +169,44 @@ Tap **Call** on the paired home face to start a Wi-Fi call. The same button show
 
 The [voice7 firmware archive](firmware/ostb-echoear-2st/echoear-2st-voice7.zip) contains the app with these controls. It uses the voice6 realtime profile above. To preview the 360 px panel on a desktop, configure the UI simulator with `-DMUSE_SIM_ECHOEAR_VOICE=ON`. Set `paired=true`, `call=true` and `ring=true` in a scenario to show the active state.
 
-### Quiet companion home on voice8
+### Original Muse on the native Wi-Fi call screen
 
-The native Wi-Fi home uses a sage and cream companion with distinct listening, thinking and speaking expressions. It occasionally blinks at rest. The soft square controls at the bottom start or end a call and adjust speaker state. A small coral light at the top follows microphone capture across screens. The listening meter and call controls share the existing audio input and state transitions.
+The 360 × 360 EchoEar displays the original Muse films on a black background. Idle and listening use the supplied blinking, glancing portrait. Thinking shows the purple orb. An active working turn shows Muse typing on a laptop. Connecting uses the wave from the Mac app. Tapping the idle mascot cycles its confetti, cape and making reactions. Speaking uses the same portrait with a local, audio-level-driven mouth and gaze. Error and shutdown hold a still pose. The panel suspends home rendering in Settings and sleep.
 
-![Ready, listening, thinking and speaking on the 360-pixel EchoEar simulator](ostb-echoear-companion.png)
+The home puts a short activity label under Muse and uses that space for captions when text arrives. The portrait keeps its size and position. A 152 px meter below the three call controls shows input and playback levels during calls. The blue Call pill starts the native call. Each in-call control responds to a single tap. Moving a finger away cancels its action. During the call the left microphone toggles capture, the center handset hangs up and the right speaker toggles playback. A slashed microphone indicates mute. A small coral light shows when the call can accept microphone audio.
 
-The [voice8 firmware archive](firmware/ostb-echoear-2st/echoear-2st-voice8.zip) includes the verified app and matching layout. The default art lives in [avatar/echoear](../avatar/echoear/). Nine expressions share a 39,232-byte flash atlas. The renderer recomputes a damage rectangle only when the expression, scale or backdrop changes. A change to the microphone indicator invalidates one 26 × 5 rectangle. The desktop simulator uses the same renderer with `MUSE_SIM_ECHOEAR_VOICE=ON`.
+The neutral surfaces, slate secondary controls, single action blue and sentence case follow the [supplied Meta brand study](https://www.unfairly.ai/brand-guidelines/meta/). The position of the activity label follows [Muse’s own design description](https://muse.ai/blog/how-we-designed-muse). The local build uses Optimistic AI from the installed Mac app for its 14, 16 and 20 px English UI text, with the SDK font supplying symbols. Menus and Settings share the dark palette and typography.
 
-To regenerate the atlas after changing its SVG or expressions, run this from `esp32/`:
+![EchoEar simulator showing the original Muse and call controls](ostb-echoear-companion.png)
+
+#### Reproduce the local media build
+
+Use the three dark 480 × 480, 24 fps Muse MP4s as inputs. The converter takes the remaining reaction and wave movies from the signed Muse Mac app. The movie pack and the local font subsets stay out of Git. Run these commands from `esp32/` before building the native Wi-Fi realtime profile. The built-in portrait atlas remains available when no local pack exists.
 
 ```sh
-uv run --with resvg-py==0.5.0 --with pillow==13.0.0 python avatar/echoear/generate.py
+uv run --with pillow --with numpy --with scipy python avatar/echoear/pack_motion.py \
+  --idle /path/to/idle.mp4 --working /path/to/laptop.mp4 --thinking /path/to/orb.mp4
+uv run --with fonttools --with brotli python avatar/echoear/pack_type.py
 python3 tests/test_echoear_companion.py
 python3 tests/test_muse_mic_ring.py
 ```
+
+The home canvas stays at 192 × 192 before, during and after a caption. The three main films target 12 fps. The renderer picks a frame from elapsed time and copies changed 4 × 4 RGB565 tiles into a 72 KiB PSRAM buffer. The Mac computes the shared tile dictionary from the source pixels. The firmware expands the pack in PSRAM once and reuses it throughout the session. A frame can be selected directly without decoding video or replaying earlier frames. On USB, `face.motion?` reports the active track, cumulative decoded frames, failed decodes and cumulative decoder time in microseconds. `call.mic?` reports call, mute and capture state. Both return counters or flags. Hindi and Marathi captions use 16 px Noto Sans Devanagari with HarfBuzz OpenType shaping, alongside the English UI font for mixed text. The wired idle-only `face.test=hindi` and `face.test=marathi` commands exercise the same caption renderer. `face.script?` reports shaped runs and missing glyphs.
+
+The native Wi-Fi build enables software echo cancellation and a 40 ms reference delay. At full speaker volume, three wired loopback measurements found a 943-sample delay at 16 kHz. The local mute clears queued uplink audio and preserves incoming playback. The SDK’s [voice8 archive](firmware/ostb-echoear-2st/echoear-2st-voice8.zip) remains the earlier illustrated design.
+
+On this EchoEar, the voice12 renderer at 100% speaker volume produced 42 idle frames and 42 thinking frames in separate 3.5-second runs (11.9 fps each). Updating the RGB565 buffer averaged 1.9 ms for idle and 1.7 ms for thinking. The confetti test ran at its encoded 6 fps. The board reported zero frame errors. Fixed Hindi and Marathi replies exercised seven and six Devanagari runs respectively, with zero missing glyphs. These are on-device rendering measurements. The desktop regression compares the portrait pixel for pixel before and after a caption appears and exercises each call control at its center or edge, including a cancelled handset drag.
+
+Voice13 polls touch on a 12 ms LVGL timer and moves the display task off the audio core. The owner confirmed two mute taps, two speaker taps and one hang-up on the physical board. USB confirmed the call ended. The short live scheduling comparison ended before its prompt, so it does not establish a sustained in-call frame-rate gain.
+
+```sh
+uv run --with pillow python tests/test_echoear_call_layout.py /path/to/muse_simulator
+```
+
+### Voice15 speaker playback
+
+Native Wi-Fi calls use unity digital gain. Volume and mute follow the owner's saved settings. The optional extra gain tested in voice14 produced audible cracking on this unit and was removed. The display uses the audio-priority scheduling from voice12 and the call dock retains the single-tap controls.
+
+A 100 ms startup and refill reserve absorbs uneven Wi-Fi delivery. At the boundary of missing audio, the speaker ramps into or out of silence over 2 ms. Continuous PCM passes through unchanged, and the echo canceller receives the samples written to the codec. End-of-call diagnostics count short playback gaps bracketed by audible PCM separately from the ends of phrases.
+
+After installing voice15, the board reconnected with the saved speaker volume at 100%. A short native Wi-Fi call received 455 audio frames with zero drops, malformed audio frames, speech-bracketed gaps, empty-tail blocks or codec write errors. The longest interval between writes was 33 ms. These are board-side measurements for one reply.

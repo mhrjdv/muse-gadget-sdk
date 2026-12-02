@@ -336,9 +336,10 @@ static size_t drop_joined(char *p, size_t n, const char *s)
 }
 #endif
 
-static void fold(char *s, size_t cap, bool keep_latin, bool keep_emoji)
+static void fold(char *s, size_t cap, bool keep_latin, bool keep_emoji, bool caption)
 {
     size_t n = strlen(s);
+    (void)caption;
 #if CONFIG_MUSE_EMOJI
     keep_emoji = keep_emoji && s_keep_emoji;
 #else
@@ -352,6 +353,15 @@ static void fold(char *s, size_t cap, bool keep_latin, bool keep_emoji)
             p += len;
             n = drop_joined(p, n, s);
             continue;
+        }
+#endif
+#if MUSE_ECHOEAR_DEVANAGARI
+        if (caption && (unsigned char)*p >= 0x80) {
+            int32_t cp = decode((const unsigned char *)p, &len);
+            if ((cp >= 0x900 && cp <= 0x97f) || cp == 0x200c || cp == 0x200d) {
+                p += len;
+                continue;
+            }
         }
 #endif
         int alen = keep_latin && latin_letter(decode((const unsigned char *)p, &len)) ? -1
@@ -378,17 +388,17 @@ static void fold(char *s, size_t cap, bool keep_latin, bool keep_emoji)
 
 void muse_text_to_ascii(char *s, size_t cap)
 {
-    fold(s, cap, false, false);
+    fold(s, cap, false, false, false);
 }
 
 void muse_text_to_caption(char *s, size_t cap)
 {
-    fold(s, cap, s_keep_latin, true);
+    fold(s, cap, s_keep_latin, true, true);
 }
 
 void muse_text_to_label(char *s, size_t cap)
 {
-    fold(s, cap, s_keep_latin, false);
+    fold(s, cap, s_keep_latin, false, false);
 }
 
 const char *muse_text_showable(const char *text, char *buf, size_t cap)

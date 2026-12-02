@@ -94,6 +94,16 @@ int main(void)
         int expected = i < 128 ? 0 : i < 448 ? 100 : 200;
         assert(last_ref[i] == expected);
     }
+    muse_aec_reset_mic(a);
+    fill(mic, 0);
+    for (int i = 0; i < 3; ++i) assert(muse_aec_feed(a, mic, played, 320) == 0);
+    size_t emitted = 0;
+    for (int i = 0; i < 4; ++i) {
+        size_t n = muse_aec_feed(a, mic, played, 320);
+        emitted += n;
+        for (size_t j = 0; j < n; ++j) assert(muse_aec_output(a)[j] == 0);
+    }
+    assert(emitted > 0);
     muse_aec_stop(a);
 
     fail_create = true;

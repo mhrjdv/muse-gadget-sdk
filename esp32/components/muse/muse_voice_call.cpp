@@ -149,6 +149,9 @@ static std::atomic<uint32_t> s_talk_word{0};
 static std::atomic<uint32_t> s_flush_req{0}, s_flush_ack{0};
 static std::atomic<uint32_t> s_press_req{0}, s_press_ack{0}, s_press_clean{0};
 static std::atomic<uint32_t> s_status{0};
+/* Low bit is mute. A new epoch admits samples only after the single writer
+ * has finished its previous enqueue and the session has discarded that backlog. */
+static std::atomic<uint32_t> s_local_mic_epoch{0}, s_writer_epoch{0}, s_drained_epoch{0};
 static std::atomic<uint32_t> s_in_written{0};      /* bytes the voice task put in s_in */
 
 /* Voice task only. */
@@ -1058,6 +1061,9 @@ static void on_line(void *ctx, const char *line, size_t len)
         return;
     }
     int64_t now = now_us();
+    if (!s_ptt && ev.kind == MUSE_VC_EV_SPEECH_STARTED) {
+        ESP_LOGI(TAG, "server detected speech start");
+    }
     if (!s_ptt && ev.kind == MUSE_VC_EV_SPEECH_STOPPED) {
         s_first_reply_audio = true;
         s_endpoint_us = now;
@@ -1232,8 +1238,24 @@ static bool pump_ptt(int64_t now)
     return true;
 }
 
+static bool local_mic_fenced()
+{
+    uint32_t epoch = s_local_mic_epoch.load();
+    if (s_drained_epoch.load() != epoch) {
+        if (s_writer_epoch.load() == epoch) {
+            drain_in();
+            muse_vc_uplink_discard(&s_up);
+            s_mic_len = s_mic_off = 0;
+            s_drained_epoch.store(epoch);
+        }
+        return true;
+    }
+    return (epoch & 1u) != 0;
+}
+
 static bool pump_mic(int64_t now)
 {
+    if (!s_ptt && local_mic_fenced()) return true;
     if (ptt_keeps_audio() && s_call.state != MUSE_VC_LIVE) {
         drop_before_call();   /* held audio waits for the call */
         return true;
@@ -1250,6 +1272,7 @@ static bool pump_mic(int64_t now)
         return true;
     }
     for (int lines = 0; lines < LINES_PER_POLL;) {
+        if (local_mic_fenced()) return true;
         if (end_requested()) {
             /* Hung up mid-pump: nothing more goes, a partial append included. */
             muse_vc_uplink_discard(&s_up);
@@ -1269,6 +1292,7 @@ static bool pump_mic(int64_t now)
         size_t len;
         s_mic_off += muse_vc_uplink_push(&s_up, s_mic + s_mic_off, s_mic_len - s_mic_off, s_append, &len);
         if (len) {
+            if (local_mic_fenced()) return true;
             if (!muse_session_call_send(s_media_id, reinterpret_cast<const uint8_t *>(s_append), len, false)) {
                 return false;
             }
@@ -1658,6 +1682,28 @@ static uint32_t publish_start(bool ptt)
     return gen;
 }
 
+extern "C" void muse_voice_call_set_mic_muted(bool muted)
+{
+    uint32_t epoch = s_local_mic_epoch.load();
+    while (bool(epoch & 1u) != muted) {
+        if (s_local_mic_epoch.compare_exchange_weak(epoch, epoch + 1)) break;
+    }
+}
+
+extern "C" bool muse_voice_call_mic_muted(void) { return (s_local_mic_epoch.load() & 1u) != 0; }
+
+extern "C" uint32_t muse_voice_call_capture_epoch(void)
+{
+    uint32_t epoch = s_local_mic_epoch.load();
+    s_writer_epoch.store(epoch);
+    return epoch;
+}
+
+extern "C" bool muse_voice_call_capture_allowed(uint32_t epoch)
+{
+    return !(epoch & 1u) && epoch == s_local_mic_epoch.load() && epoch == s_drained_epoch.load();
+}
+
 extern "C" bool muse_voice_call_ready(void)
 {
     return s_inited && muse_hatch_ready();
@@ -1737,7 +1783,7 @@ static bool status_mine(uint32_t *st)
 extern "C" bool muse_voice_call_audio(const int16_t *pcm, size_t frames)
 {
     size_t bytes = frames * sizeof(int16_t);
-    if (!s_in || !v_call) {
+    if (!s_in || !v_call || (!v_ptt && !muse_voice_call_capture_allowed(s_writer_epoch.load()))) {
         return false;
     }
     if (v_ptt) {
@@ -1804,9 +1850,14 @@ extern "C" size_t muse_voice_call_read_paced(int16_t *pcm, size_t frames, bool *
     } else if (v_buffering) {
         int64_t now = now_us();
         if (!v_first_sample) v_first_sample = now;
-        /* Three 20 ms blocks absorb a short delivery gap. A final short
-         * packet is released at the deadline even if nothing follows it. */
-        v_buffering = available < MUSE_VC_MIC_RATE * 60 / 1000 && now - v_first_sample < 60000;
+        /* Bound both startup and refill. Isolated final packets must still drain. */
+#if CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST
+        constexpr unsigned reserve_ms = 100;  // five codec blocks while Wi-Fi shares the S3
+#else
+        constexpr unsigned reserve_ms = 60;
+#endif
+        v_buffering = available < MUSE_VC_MIC_RATE * reserve_ms / 1000 &&
+                      now - v_first_sample < reserve_ms * 1000;
     }
     if (v_buffering) {
         *flushed = false;

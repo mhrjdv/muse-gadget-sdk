@@ -187,6 +187,7 @@ def read(seconds, stop=None):
                     rb"after ([\d.]+)s; (\d+) audio frames played, (\d+) dropped, (\d+) bad audio, (\d+) bad lines, (\d+) long lines skipped",
                     "call_s,frames,dropped,bad_audio,bad_json,oversize",
                 ),
+                (rb"speech-bracketed gaps=(\d+) max_gap_ms=(\d+)", "speech gaps, longest gap ms"),
                 (
                     rb"longest_write_gap_ms=(\d+) empty_in_tail=(\d+) write_errors=(\d+)",
                     "max_write_gap_ms,empty_tail,write_errors",
@@ -209,6 +210,10 @@ try:
         read(1.5)
     if "firmware answered" not in events or not last_status or last_status[:2] != (True, True):
         raise RuntimeError("The firmware and its Wi-Fi voice session must be online.")
+    # USB can answer before Core Audio has delivered its first callback.
+    meter_deadline = now() + 8
+    while not levels and meter.poll() is None and now() < meter_deadline:
+        read(0.1)
     if not levels or abs(now() - levels[-1][0]) >= 2:
         raise RuntimeError("No synchronized room levels. Check macOS microphone permission.")
     p.send(b"\n>wake\n>page=face\n>playout.measure\n")

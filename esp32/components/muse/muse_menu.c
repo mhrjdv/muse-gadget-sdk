@@ -51,11 +51,12 @@
 
 static const char *TAG = "muse_menu";
 
-#define COLOR_TEXT 0xf2efff
-#define COLOR_DIM 0x8b84a8
-#define COLOR_ACCENT 0xa77dff
-#define COLOR_SELECTED 0x2e2552
-#define COLOR_RULE 0x2a2345
+#include "muse_echoear_style.h"
+#define COLOR_TEXT (ECHOEAR_CALL_BUTTON ? ECHO_TEXT : 0xf2efff)
+#define COLOR_DIM (ECHOEAR_CALL_BUTTON ? ECHO_MUTED : 0x8b84a8)
+#define COLOR_ACCENT (ECHOEAR_CALL_BUTTON ? ECHO_LINK : 0xa77dff)
+#define COLOR_SELECTED (ECHOEAR_CALL_BUTTON ? ECHO_PRESSED : 0x2e2552)
+#define COLOR_RULE (ECHOEAR_CALL_BUTTON ? ECHO_RULE : 0x2a2345)
 #define COLOR_DANGER 0xff5c5c
 
 /* 128 px screens want a smaller face than the 14 px every board has. */
