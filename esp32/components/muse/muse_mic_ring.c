@@ -35,7 +35,7 @@ static void build_rows(void);
 int muse_mic_ring_width(int width, int height)
 {
     int s = width < height ? width : height;
-    int w = (int)lroundf(s * 0.022f);
+    int w = (int)lroundf(s * MUSE_MIC_RING_WIDTH_RATIO);
     return w < 2 ? 2 : w;
 }
 
@@ -189,7 +189,7 @@ static bool row_compute(int y, int *o0, int *o1, int *i0, int *i1)
     return true;
 }
 
-static void ring_paint(uint8_t *row, int x, int w, int a, int b)
+static void ring_paint(uint8_t *row, int x, int w, int a, int b, uint16_t px)
 {
     if (a < x) {
         a = x;
@@ -197,10 +197,7 @@ static void ring_paint(uint8_t *row, int x, int w, int a, int b)
     if (b > x + w) {
         b = x + w;
     }
-    /* The panel's byte order (big-endian), two bytes at a time. */
-    const uint8_t be[2] = { MUSE_MIC_RING_RGB565 >> 8, MUSE_MIC_RING_RGB565 & 0xFF };
-    uint16_t px;
-    __builtin_memcpy(&px, be, 2);
+    if (a >= b) return;
     uint16_t *p = (uint16_t *)(void *)(row + (a - x) * 2), *e = (uint16_t *)(void *)(row + (b - x) * 2);
     while (p < e) *p++ = px;
 }
@@ -212,8 +209,23 @@ void muse_mic_ring_apply(uint8_t *dst, int stride, int x, int y, int w, int rows
 
 void muse_mic_ring_apply_as(bool on, uint8_t *dst, int stride, int x, int y, int w, int rows)
 {
-    if (!on || s_ring_px <= 0) {
-        return;
+    if (on) muse_mic_ring_paint_area(dst, stride, x, y, w, rows, true);
+}
+
+void muse_mic_ring_paint_area(uint8_t *dst, int stride, int x, int y, int w, int rows, bool big_endian)
+{
+    if (s_ring_px <= 0 || w <= 0 || rows <= 0) return;
+    /* The clear interior is convex: if both end rows contain the entire
+     * dirty rectangle, every row between them is clear too. */
+    if (s_rows && y >= 0 && y < s_ring_h && rows <= s_ring_h - y) {
+        const int16_t *top = s_rows + 2 * y, *bottom = top + 2 * (rows - 1);
+        if (top[0] >= 0 && bottom[0] >= 0 &&
+            x >= top[0] && x >= bottom[0] && x + w <= top[1] && x + w <= bottom[1]) return;
+    }
+    uint16_t px = MUSE_MIC_RING_RGB565;
+    if (big_endian) {
+        const uint8_t be[2] = { MUSE_MIC_RING_RGB565 >> 8, MUSE_MIC_RING_RGB565 & 0xFF };
+        __builtin_memcpy(&px, be, sizeof(px));
     }
     /* Each row is at most two short runs (one across the top and bottom). */
     for (int r = 0; r < rows; r++) {
@@ -223,10 +235,10 @@ void muse_mic_ring_apply_as(bool on, uint8_t *dst, int stride, int x, int y, int
         }
         uint8_t *row = dst + (size_t)r * stride;
         if (i0 >= i1) {
-            ring_paint(row, x, w, o0, o1);
+            ring_paint(row, x, w, o0, o1, px);
         } else {
-            ring_paint(row, x, w, o0, i0);
-            ring_paint(row, x, w, i1, o1);
+            ring_paint(row, x, w, o0, i0, px);
+            ring_paint(row, x, w, i1, o1, px);
         }
     }
 }

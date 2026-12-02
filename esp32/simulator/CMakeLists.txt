@@ -35,6 +35,7 @@ option(MUSE_SIM_FETCH_DEPS
        "Fetch pinned LVGL and SDL2 sources when suitable system packages are unavailable"
        ON)
 option(MUSE_SIM_SANITIZERS "Build the simulator with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(MUSE_SIM_ECHOEAR_VOICE "Preview the 360 px EchoEar native Wi-Fi call controls" OFF)
 option(MUSE_SIM_WARNINGS_AS_ERRORS "Treat simulator warnings as errors" OFF)
 option(MUSE_SIM_EMOJI "Show emoji in captions, as CONFIG_MUSE_EMOJI does" OFF)
 
@@ -250,6 +251,10 @@ if(APPLE)
     # Optional custom-avatar cell accessor: ELF weak references need no flag;
     # Mach-O executables must allow the unresolved weak import explicitly.
     target_link_options(muse_simulator PRIVATE "-Wl,-U,_muse_pixel_cell_rgb565")
+endif()
+
+if(MUSE_SIM_ECHOEAR_VOICE)
+    target_compile_definitions(muse_simulator PRIVATE CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST=1 CONFIG_MUSE_REALTIME_VOICE=1)
 endif()
 
 if(MUSE_SIM_EMOJI)

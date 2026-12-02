@@ -126,6 +126,18 @@ const muse_board_t *sim_board_get(void)
         return &s_board;
     }
     s_board = s_sim_board;
+#if CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST
+    s_board.name = "OSTB EchoEar-2ST Simulator";
+    s_board.width = s_board.height = 360;
+    s_board.diagonal_in = 1.85f;
+    s_board.panel_w_mm = 0;
+    s_board.touch_talk = true;
+    s_board.talk_button = "screen microphone";
+    s_board.aux_button = NULL;
+    s_board.aux_hint = (muse_button_hint_t){0};
+    s_board.talk_hint = (muse_button_hint_t){LV_ALIGN_BOTTOM_MID, 0, -40};
+    return &s_board;
+#endif
     const char *which = getenv("MUSE_SIM_BOARD");
     if (which && !strcmp(which, "stopwatch")) {
         s_board.name = "M5Stack StopWatch Simulator";

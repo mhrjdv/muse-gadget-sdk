@@ -262,16 +262,6 @@ static bool s_mic_ring_ready;   /* muse_mic_ring.h: painted at flush (on_flush_s
  * over everything LVGL draws (the top layer's cover and pairing card too)
  * and takes no touches.
  */
-static void ring_fill(uint8_t *row, int x, int w, int a, int b, bool swapped)
-{
-    if (a < x) a = x;
-    if (b > x + w) b = x + w;
-    uint16_t px = swapped ? (uint16_t)(MUSE_MIC_RING_RGB565 >> 8 | (MUSE_MIC_RING_RGB565 & 0xFF) << 8)
-                          : MUSE_MIC_RING_RGB565;
-    uint16_t *p = (uint16_t *)(void *)row + (a - x), *e = (uint16_t *)(void *)row + (b - x);
-    while (p < e) *p++ = px;   /* exactly 0xE1C7 on the panel */
-}
-
 static void on_flush_start(lv_event_t *e)
 {
     bool ring = muse_mic_ring_on();
@@ -297,18 +287,9 @@ static void on_flush_start(lv_event_t *e)
     if (dot) {
         muse_turn_dot_paint(base, (int)stride, a->x1, a->y1, w, a->y2 - a->y1 + 1, cf == LV_COLOR_FORMAT_RGB565_SWAPPED);
     }
-    for (int y = a->y1; ring && y <= a->y2; y++) {
-        int o0, o1, i0, i1;
-        if (!muse_mic_ring_row(y, &o0, &o1, &i0, &i1)) {
-            continue;
-        }
-        uint8_t *row = base + (size_t)(y - a->y1) * stride;
-        if (i0 >= i1) {
-            ring_fill(row, a->x1, w, o0, o1, cf == LV_COLOR_FORMAT_RGB565_SWAPPED);
-        } else {
-            ring_fill(row, a->x1, w, o0, i0, cf == LV_COLOR_FORMAT_RGB565_SWAPPED);
-            ring_fill(row, a->x1, w, i1, o1, cf == LV_COLOR_FORMAT_RGB565_SWAPPED);
-        }
+    if (ring) {
+        muse_mic_ring_paint_area(base, (int)stride, a->x1, a->y1, w, lv_area_get_height(a),
+                                 cf == LV_COLOR_FORMAT_RGB565_SWAPPED);
     }
 }
 
@@ -501,6 +482,15 @@ static void set_pair_ok(pair_ok_t card)
 static lv_obj_t *s_upd_bar;   /* the update's bar, made at the first update (none before) */
 static lv_obj_t *s_canvas;
 static lv_obj_t *s_mic_icon;
+#if CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST && CONFIG_MUSE_REALTIME_VOICE && !CONFIG_MUSE_GADGET_BLE_AUDIO
+#define ECHOEAR_CALL_BUTTON 1
+#else
+#define ECHOEAR_CALL_BUTTON 0
+#endif
+enum { CALL_BUTTON_HEIGHT = 42, CALL_BUTTON_BOTTOM = 34 };
+static lv_obj_t *s_handset, *s_call_text;
+static int s_button_in_call = -1;
+
 static lv_obj_t *s_ptt_hint, *s_spk_hint, *s_pwr_hint;
 #if LV_USE_SNAPSHOT
 static volatile bool s_bench_demo;
@@ -942,7 +932,7 @@ static void color_mic(lv_obj_t *icon, uint32_t color)
 
 static void set_mic_color(uint32_t color)
 {
-    color_mic(s_mic_icon, color);   /* legacy face icon only */
+    if (!ECHOEAR_CALL_BUTTON) color_mic(s_mic_icon, color);   /* legacy face icon only */
 }
 
 static void on_touch_mic(lv_event_t *e)
@@ -971,17 +961,58 @@ static void on_touch_mic(lv_event_t *e)
     }
 }
 
+/* Reuse the touch microphone's press/release handler so pairing confirmation,
+ * tap to call and hold for a note all keep their normal input paths. */
+static void sync_call_button(bool in_call)
+{
+    if (!s_call_text || s_button_in_call == (int)in_call) return;
+    s_button_in_call = in_call;
+    lv_label_set_text_static(s_call_text, in_call ? "Hang up" : "Call");
+    lv_obj_set_style_transform_rotation(s_handset, in_call ? 2250 : 0, 0);
+    lv_obj_set_style_bg_color(s_mic_icon, lv_color_hex(in_call ? 0x873D43 : 0x24604D), 0);
+    if (s_ring) lv_obj_set_flag(s_ring, LV_OBJ_FLAG_HIDDEN, in_call);
+}
+
+static lv_obj_t *make_call_button(lv_obj_t *face)
+{
+    lv_obj_t *button = lv_button_create(face);
+    lv_obj_remove_style_all(button);
+    lv_obj_set_size(button, 116, CALL_BUTTON_HEIGHT);
+    lv_obj_align(button, LV_ALIGN_BOTTOM_MID, 0, -CALL_BUTTON_BOTTOM);
+    lv_obj_set_style_radius(button, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_opa(button, LV_OPA_80, LV_STATE_PRESSED);
+    lv_obj_set_flex_flow(button, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(button, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(button, 8, 0);
+    lv_obj_remove_flag(button, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_text_font(button, &lv_font_montserrat_16, 0);
+    lv_obj_set_style_text_color(button, lv_color_white(), 0);
+    s_handset = lv_label_create(button);
+    s_call_text = lv_label_create(button);
+    s_button_in_call = -1;
+    lv_label_set_text_static(s_handset, LV_SYMBOL_CALL);
+    lv_obj_set_style_transform_pivot_x(s_handset, lv_pct(50), 0);
+    lv_obj_set_style_transform_pivot_y(s_handset, lv_pct(50), 0);
+    return button;
+}
+
 /* Icons beside the physical buttons, in place of an instruction caption. */
 static void build_button_icons(lv_obj_t *face)
 {
     if (muse_board->rim_controls) return;   /* dedicated rim hints below */
     const muse_button_hint_t *t = &muse_board->talk_hint, *a = &muse_board->aux_hint;
-    s_mic_icon = make_mic(face, s_tall ? 24 : s_small ? 12 : 26);
-    lv_obj_align(s_mic_icon, t->align, t->x, t->y);
-    set_mic_color(COLOR_DIM);
+    if (ECHOEAR_CALL_BUTTON) {
+        s_mic_icon = make_call_button(face);
+        sync_call_button(false);
+    } else {
+        s_mic_icon = make_mic(face, s_tall ? 24 : s_small ? 12 : 26);
+        lv_obj_align(s_mic_icon, t->align, t->x, t->y);
+        set_mic_color(COLOR_DIM);
+    }
     if (muse_board->touch_talk) {
         lv_obj_add_flag(s_mic_icon, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_ext_click_area(s_mic_icon, 12);
+        lv_obj_set_ext_click_area(s_mic_icon, ECHOEAR_CALL_BUTTON ? 4 : 12);
         for (uint32_t i = 0; i < lv_obj_get_child_count(s_mic_icon); i++) {
             lv_obj_remove_flag(lv_obj_get_child(s_mic_icon, i), LV_OBJ_FLAG_CLICKABLE);
         }
@@ -1366,7 +1397,7 @@ static bool fits_across(int w, int y, int ring_in)
 /* How far down a reply `w` px wide can reach: inside the ring, above the page dots. */
 static int reply_bottom(int w, int ring_in)
 {
-    int bottom = s_h / 2 - 28;
+    int bottom = s_h / 2 - (ECHOEAR_CALL_BUTTON ? CALL_BUTTON_BOTTOM + CALL_BUTTON_HEIGHT + 6 : 28);
     if (muse_board->round) {
         int r = ring_in - 6;
         int chord = w / 2 < r ? (int)sqrtf((float)(r * r - w * w / 4)) : 0;
@@ -1959,6 +1990,7 @@ static void build_screen(void)
     if (muse_board->round) {
         cap_bottom = (int)sqrtf((float)(ring_in * ring_in - CAPTION_W * CAPTION_W / 4)) - 3;
     }
+    if (ECHOEAR_CALL_BUTTON) cap_bottom = LV_MIN(cap_bottom, reply_bottom(CAPTION_W, ring_in));
     int cap_top = cap_bottom - cap_h;
     int meter_y = cap_top - 6 - METER_SEG_PX / 2;
     int art_bottom = meter_y - METER_SEG_PX / 2 - 4;
@@ -3206,7 +3238,7 @@ static void update_chrome(float now)
     /* Unpaired, a press only says "SET UP MUSE FIRST", so the mic goes too.
      * While a reply's layout is up it decides; that's only ever paired. A
      * microphone without a speaker (mic_init) still talks. */
-    bool mic = talks && (muse_board->audio_init || muse_board->mic_init);
+    bool mic = (talks || (ECHOEAR_CALL_BUTTON && muse_voice_in_call())) && (muse_board->audio_init || muse_board->mic_init);
     if (s_mic_icon && !muse_board->rim_controls && s_answer < 0 && mic == lv_obj_has_flag(s_mic_icon, LV_OBJ_FLAG_HIDDEN)) {
         lv_obj_set_flag(s_mic_icon, LV_OBJ_FLAG_HIDDEN, !mic);
     }
@@ -3330,6 +3362,8 @@ static void set_full_reply(bool on)
 
 static void update_status(muse_mode_t mode, float now)
 {
+    bool call_button_active = ECHOEAR_CALL_BUTTON && muse_voice_in_call();
+    if (ECHOEAR_CALL_BUTTON) sync_call_button(call_button_active);
     uint32_t accent = muse_pixel_accent(mode);
     const char *name = mode == MUSE_MODE_IDLE ? s_idle_name : MODE_NAMES[mode];
     if (mode == MUSE_MODE_THINKING && muse_voice_call_view() == MUSE_VOICE_VIEW_WORKING) {
@@ -3380,13 +3414,13 @@ static void update_status(muse_mode_t mode, float now)
     } else if (mode == MUSE_MODE_THINKING) {
         ring = RING_RANGE / 6;
     }
-    if (s_ring && mode == MUSE_MODE_THINKING) {
+    if (s_ring && !call_button_active && mode == MUSE_MODE_THINKING) {
         /* Move the indicator rather than rotate the arc: a rotation redraws
          * the whole ring, and with it the whole screen. */
         int start = (int)(now * 300.0f) % 360;
         lv_arc_set_angles(s_ring, start, start + ring * 360 / RING_RANGE);
         s_ring_value = -1;
-    } else if (s_ring) {
+    } else if (s_ring && !call_button_active) {
         if (s_ring_value < 0) {
             lv_arc_set_bg_start_angle(s_ring, 0);   /* unchanged, but puts the value's angles back */
         }
@@ -3966,7 +4000,7 @@ esp_err_t muse_ui_start(void)
     }
 
 #if MUSE_HOME_UI
-    s_home = muse_board->touch && !s_small && !muse_board->epaper;
+    s_home = !ECHOEAR_CALL_BUTTON && muse_board->touch && !s_small && !muse_board->epaper;
 #endif
     muse_passcode_set_supported(s_home);   /* the passcode lock on the v1.0 home's panels (Settings > Passcode) */
     if (s_home) {

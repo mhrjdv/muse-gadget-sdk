@@ -1,4 +1,4 @@
-"""Run the EchoEar voice6 acoustic trial on a Mac and report timing and level summaries."""
+"""Run the EchoEar realtime voice acoustic trial on a Mac and report timing and level summaries."""
 
 import argparse, array, bisect, json, math, re, statistics, subprocess, sys, threading, time
 from pathlib import Path
@@ -110,8 +110,8 @@ def read(seconds, stop=None):
     until = now() + seconds
     while now() < until:
         for b in p.read_lines(0.02):
-            if b"@version 1.0.0+g5de5b371.voice6" in b:
-                setevent("voice6")
+            if re.fullmatch(rb"@version [A-Za-z0-9.+_-]{1,64}", b):
+                setevent("firmware answered")
             if b"link.fast_gcm:" in b and b"self-test" in b:
                 report(
                     "Hardware GCM self-test "
@@ -204,11 +204,11 @@ def read(seconds, stop=None):
 
 try:
     limit = now() + 32
-    while now() < limit and not ("voice6" in events and last_status and last_status[:2] == (True, True)):
+    while now() < limit and not ("firmware answered" in events and last_status and last_status[:2] == (True, True)):
         p.send(b"\n>version\n>status\n")
         read(1.5)
-    if "voice6" not in events or not last_status or last_status[:2] != (True, True):
-        raise RuntimeError("The voice6 firmware and its Wi-Fi voice session must be online.")
+    if "firmware answered" not in events or not last_status or last_status[:2] != (True, True):
+        raise RuntimeError("The firmware and its Wi-Fi voice session must be online.")
     if not levels or abs(now() - levels[-1][0]) >= 2:
         raise RuntimeError("No synchronized room levels. Check macOS microphone permission.")
     p.send(b"\n>wake\n>page=face\n>playout.measure\n")

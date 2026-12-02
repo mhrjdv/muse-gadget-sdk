@@ -41,6 +41,7 @@ int main(int argc, char **argv)
     if (argc < 5) return 2;
     int w = atoi(argv[1]), h = atoi(argv[2]), round = atoi(argv[3]), corner = atoi(argv[4]);
     printf("width %d\n", muse_mic_ring_width(w, h));
+    printf("color %04x\n", (unsigned)MUSE_MIC_RING_RGB565);
     muse_mic_ring_init(w, h, round, corner);
     muse_mic_ring_set_listener(listener);
     /* Off: nothing painted. */
@@ -80,9 +81,16 @@ int main(int argc, char **argv)
     for (int y = 0; y < h; y++) {
         for (int x = 0; x < w; x++) {
             uint8_t *p = px + ((size_t)y * w + x) * 2;
-            putchar(p[0] == 0xE1 && p[1] == 0xC7 ? 'R' : p[0] == 0x11 && p[1] == 0x11 ? '.' : '?');
+            putchar(p[0] == (MUSE_MIC_RING_RGB565 >> 8) && p[1] == (MUSE_MIC_RING_RGB565 & 255) ? 'R' : p[0] == 0x11 && p[1] == 0x11 ? '.' : '?');
         }
         putchar('\n');
+    }
+    memset(px2, 0x11, (size_t)w * h * 2);
+    muse_mic_ring_paint_area(px2, w * 2, 0, 0, w, h, false);
+    for (int i = 0; i < w * h; ++i) {
+        uint16_t native;
+        memcpy(&native, px2 + 2*i, sizeof(native));
+        if (native != (uint16_t)((px[2*i] << 8) | px[2*i+1])) return 3;
     }
     free(px2);
     free(px);
@@ -101,16 +109,18 @@ class MicRingTest(unittest.TestCase):
         src.write_text(HARNESS)
         cls.exe = Path(cls.tmp.name) / "h"
         cc = shlex.split(os.environ.get("CC", "cc"))
-        subprocess.run([*cc, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
-                        "-I", str(MUSE), str(src), str(MUSE / "muse_mic_ring.c"), "-lm", "-o", str(cls.exe)],
-                       check=True)
+        cls.echoear = Path(cls.tmp.name) / "echoear"
+        for exe, flags in ((cls.exe, []), (cls.echoear, ["-DCONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST=1"])):
+            subprocess.run([*cc, *flags, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror",
+                            "-fsanitize=address,undefined", "-I", str(MUSE), str(src),
+                            str(MUSE / "muse_mic_ring.c"), "-lm", "-o", str(exe)], check=True)
 
     @classmethod
     def tearDownClass(cls) -> None:
         cls.tmp.cleanup()
 
-    def run_ring(self, w, h, round_, corner=0):
-        out = subprocess.run([str(self.exe), str(w), str(h), str(int(round_)), str(corner)], check=True,
+    def run_ring(self, w, h, round_, corner=0, exe=None):
+        out = subprocess.run([str(exe or self.exe), str(w), str(h), str(int(round_)), str(corner)], check=True,
                              capture_output=True, text=True).stdout
         head, mask = out.split("mask\n")
         rows = mask.splitlines()
@@ -126,6 +136,18 @@ class MicRingTest(unittest.TestCase):
         self.assertEqual(info["after_off"], "0 calls 2 last 0")
         self.assertEqual(info["windows_match"], "1")             # pieces paint as the whole does
         self.assertNotIn("?", "".join(rows))
+
+    def test_echoear_listening_rim(self) -> None:
+        for exe, width, color in ((self.exe, 8, "e1c7"), (self.echoear, 3, "cb8d")):
+            info, rows = self.run_ring(360, 360, True, exe=exe)
+            self.assertEqual((int(info["width"]), info["color"]), (width, color))
+            self.assertEqual(info["windows_match"], "1")
+            self.assertEqual(rows[180], "R" * width + "." * (360 - 2 * width) + "R" * width)
+            for y, row in enumerate(rows):
+                expected = "".join("." if (x + .5 - 180)**2 + (y + .5 - 180)**2 < (180-width)**2
+                                   else "R" for x in range(360))
+                self.assertEqual(row, expected)
+
 
 
 class MicRingWiringTest(unittest.TestCase):

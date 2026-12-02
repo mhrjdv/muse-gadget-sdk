@@ -227,3 +227,7 @@ the bad line.
 
 See [THIRD_PARTY.md](THIRD_PARTY.md) for the desktop dependency versions and
 licenses.
+
+### EchoEar native Wi-Fi call preview
+
+Configure a separate simulator build with `-DMUSE_SIM_ECHOEAR_VOICE=ON` to preview the 360 × 360 EchoEar home face. Set `paired=true` in a scenario to show **Call**, then `call=true` for **Hang up**. The explicit `ring=true` scenario control simulates an open microphone. See the [rendered controls](../devices/ostb-echoear-2st.md#call-controls-on-voice7).

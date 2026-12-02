@@ -160,3 +160,11 @@ idf.py -B build-echoear-realtime -DIDF_TARGET=esp32s3 \
 ```
 
 The [voice6 archive](firmware/ostb-echoear-2st/echoear-2st-voice6.zip) contains the exact tested app, the bootloader and partition layout used with it, initial OTA data, ESP-IDF flash arguments, the component lockfile, and SHA-256 checksums. The app identifies itself as `1.0.0+g5de5b371.voice6`. See the recovery and hardware identification instructions above before installation. The [latency study](ostb-echoear-2st-voice-latency.md) documents the hardware trials, including the long-delay outlier.
+
+### Call controls on voice7
+
+Tap **Call** on the paired home face to start a Wi-Fi call. The same button shows **Hang up** during dialing and throughout the call. A hold from idle still records a voice note. The thin coral rim shows when the microphone is capturing.
+
+![EchoEar home face with Call and active face with Hang up](ostb-echoear-call-controls.png)
+
+The [voice7 firmware archive](firmware/ostb-echoear-2st/echoear-2st-voice7.zip) contains the app with these controls. It uses the voice6 realtime profile above. To preview the 360 px panel on a desktop, configure the UI simulator with `-DMUSE_SIM_ECHOEAR_VOICE=ON`. Set `paired=true`, `call=true` and `ring=true` in a scenario to show the active state.
