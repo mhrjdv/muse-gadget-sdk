@@ -53,6 +53,9 @@ uint32_t muse_pixel_working_accent(void);
 /* Render one frame into Muse's own MUSE_PX_W x MUSE_PX_H grid. */
 void muse_pixel_render(const muse_pose_t *pose);
 
+/* The EchoEar atlas reports an inclusive damage rectangle at the current scale. */
+bool muse_echoear_damage(int *x0, int *y0, int *x1, int *y1);
+
 /*
  * Optional fast path, implemented by the default avatar. After render(), returns
  * the current cell's palette-resolved, undimmed RGB565 (0 outside the grid),

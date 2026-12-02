@@ -21,7 +21,8 @@
  * mic is capturing for someone (a push-to-talk hold once capture starts, a
  * client's start_mic, a call's open mic), drawn over everything: the face,
  * menus, a call's controls, camera and call video and UI streams. Static,
- * muted coral and 3 px wide on EchoEar; otherwise #E53935, about 2.2% of the screen's short side wide (8 px at 360, 10 at
+ * a 26 x 5 status light on the realtime EchoEar, a 3 px rim on other EchoEar
+ * builds, and otherwise #E53935, about 2.2% of the screen's short side wide (8 px at 360, 10 at
  * 466, 11 at 480, 5 at 240). Its outer edge is the screen's rectangle
  * (whatever of it the panel shows); its inner edge follows the visible shape
  * inset by that width: a circle on a round screen, rounded corners on a
@@ -53,6 +54,14 @@ extern "C" {
 #define MUSE_MIC_RING_RGB 0xE53935u
 #define MUSE_MIC_RING_RGB565 0xE1C7u
 #define MUSE_MIC_RING_WIDTH_RATIO 0.022f
+#endif
+
+#if defined(CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST) && CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST && defined(CONFIG_MUSE_REALTIME_VOICE) && CONFIG_MUSE_REALTIME_VOICE
+#define MUSE_MIC_TOP_LIGHT 1
+/* Exclusive right/bottom coordinates, shared by the painter and LVGL invalidation. */
+void muse_mic_light_box(int *left, int *top, int *right, int *bottom);
+#else
+#define MUSE_MIC_TOP_LIGHT 0
 #endif
 
 /* A rectangular panel's visible corner radius (muse_board_t.corner_px; the

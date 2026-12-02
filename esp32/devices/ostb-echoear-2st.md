@@ -168,3 +168,19 @@ Tap **Call** on the paired home face to start a Wi-Fi call. The same button show
 ![EchoEar home face with Call and active face with Hang up](ostb-echoear-call-controls.png)
 
 The [voice7 firmware archive](firmware/ostb-echoear-2st/echoear-2st-voice7.zip) contains the app with these controls. It uses the voice6 realtime profile above. To preview the 360 px panel on a desktop, configure the UI simulator with `-DMUSE_SIM_ECHOEAR_VOICE=ON`. Set `paired=true`, `call=true` and `ring=true` in a scenario to show the active state.
+
+### Quiet companion home on voice8
+
+The native Wi-Fi home uses a sage and cream companion with distinct listening, thinking and speaking expressions. It occasionally blinks at rest. The soft square controls at the bottom start or end a call and adjust speaker state. A small coral light at the top follows microphone capture across screens. The listening meter and call controls share the existing audio input and state transitions.
+
+![Ready, listening, thinking and speaking on the 360-pixel EchoEar simulator](ostb-echoear-companion.png)
+
+The [voice8 firmware archive](firmware/ostb-echoear-2st/echoear-2st-voice8.zip) includes the verified app and matching layout. The default art lives in [avatar/echoear](../avatar/echoear/). Nine expressions share a 39,232-byte flash atlas. The renderer recomputes a damage rectangle only when the expression, scale or backdrop changes. A change to the microphone indicator invalidates one 26 × 5 rectangle. The desktop simulator uses the same renderer with `MUSE_SIM_ECHOEAR_VOICE=ON`.
+
+To regenerate the atlas after changing its SVG or expressions, run this from `esp32/`:
+
+```sh
+uv run --with resvg-py==0.5.0 --with pillow==13.0.0 python avatar/echoear/generate.py
+python3 tests/test_echoear_companion.py
+python3 tests/test_muse_mic_ring.py
+```

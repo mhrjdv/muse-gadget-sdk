@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="576" height="576" viewBox="0 0 192 192">
+ <defs>
+  <linearGradient id="coat" x2=".8" y2="1" gradientUnits="objectBoundingBox">
+   <stop stop-color="#cfe7cb"/><stop offset=".4" stop-color="#a1c8ad"/><stop offset=".78" stop-color="#80ac99"/><stop offset="1" stop-color="#5d887c"/>
+  </linearGradient>
+  <radialGradient id="face" cx=".40" cy=".26" r=".85"><stop stop-color="#fff6dd"/><stop offset=".68" stop-color="#f4e3bf"/><stop offset="1" stop-color="#ddc59f"/></radialGradient>
+  <linearGradient id="leaf" x2=".85" y2=".95"><stop stop-color="#cee1a5"/><stop offset="1" stop-color="#749c77"/></linearGradient>
+  <linearGradient id="flipper" x2="1" y2="1"><stop stop-color="#accbb0"/><stop offset="1" stop-color="#648b7b"/></linearGradient>
+  <radialGradient id="blush"><stop stop-color="#e9a897"/><stop offset="1" stop-color="#f1d4b7"/></radialGradient>
+ </defs>
+ <!-- Two small leaves and a quiet seam give the character its silhouette. -->
+ <path d="M95 50 C88 41 78 37 76 24 C88 23 99 30 100 42" fill="url(#leaf)"/>
+ <path d="M95 48 C95 34 103 17 125 16 C123 34 115 45 95 48Z" fill="url(#leaf)"/>
+ <path d="M99 42 Q106 31 116 23" fill="none" stroke="#a1be8a" stroke-width="1.8" stroke-linecap="round"/>
+ <path d="M51 147 Q43 163 53 171 Q61 176 75 163 M116 162 Q131 175 139 169 Q146 162 137 148" fill="url(#flipper)"/>
+ <path d="M40 99 Q30 109 25 128 Q23 138 29 140 Q38 140 46 126 M149 98 Q162 105 169 122 Q173 133 166 137 Q158 140 148 125" fill="url(#flipper)"/>
+ <path d="M96 42 C128 41 147 59 153 87 C158 111 159 136 150 151 C142 165 122 169 96 169 C65 169 48 165 41 152 C33 138 34 112 38 88 C43 59 63 42 96 42Z" fill="url(#coat)"/>
+ <path d="M53 72 C61 56 78 49 94 49" fill="none" stroke="#d1e4ca" stroke-width="2.7" stroke-linecap="round" opacity=".75"/>
+ <path d="M47 94 C48 78 63 70 80 70 C88 70 91 73 97 73 C103 73 106 69 116 70 C137 70 146 83 147 98 C148 117 138 131 122 135 C106 139 83 140 66 133 C50 127 44 113 47 94Z" fill="url(#face)"/>
+ <ellipse cx="58" cy="113" rx="8.4" ry="4.3" fill="url(#blush)"/><ellipse cx="135" cy="112.5" rx="8.2" ry="4.3" fill="url(#blush)"/>
+ <g fill="#c99481"><circle cx="57" cy="112.3" r=".9"/><circle cx="60.8" cy="114" r=".8"/><circle cx="132.5" cy="113.4" r=".9"/><circle cx="136.4" cy="111.8" r=".8"/></g>
+ <!-- expression -->
+ <path d="M80 145 Q96 150 112 144" fill="none" stroke="#bad5b9" stroke-width="1.7" stroke-linecap="round" opacity=".7"/>
+</svg>

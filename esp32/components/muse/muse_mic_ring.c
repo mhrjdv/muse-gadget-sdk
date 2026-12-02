@@ -128,7 +128,7 @@ static bool row_compute(int y, int *o0, int *o1, int *i0, int *i1);
 
 static void build_rows(void)
 {
-    if (s_ring_h <= 0) {
+    if (MUSE_MIC_TOP_LIGHT || s_ring_h <= 0) {
         return;
     }
     if (!s_rows) {
@@ -148,8 +148,27 @@ static void build_rows(void)
     }
 }
 
+#if MUSE_MIC_TOP_LIGHT
+void muse_mic_light_box(int *left, int *top, int *right, int *bottom)
+{
+    *left = s_ring_w / 2 - 13;
+    *right = *left + 26;
+    *top = 10;
+    *bottom = *top + 5;
+}
+#endif
+
 bool muse_mic_ring_row(int y, int *o0, int *o1, int *i0, int *i1)
 {
+#if MUSE_MIC_TOP_LIGHT
+    int x, top, right, bottom;
+    muse_mic_light_box(&x, &top, &right, &bottom);
+    if (s_ring_px <= 0 || y < top || y >= bottom) return false;
+    int inset = (y == top || y == bottom - 1) ? 2 : 0;
+    *o0 = x + inset;
+    *o1 = *i0 = *i1 = right - inset;
+    return true;
+#endif
     if (s_ring_px <= 0 || y < 0 || y >= s_ring_h) {
         return false;
     }
@@ -215,6 +234,18 @@ void muse_mic_ring_apply_as(bool on, uint8_t *dst, int stride, int x, int y, int
 void muse_mic_ring_paint_area(uint8_t *dst, int stride, int x, int y, int w, int rows, bool big_endian)
 {
     if (s_ring_px <= 0 || w <= 0 || rows <= 0) return;
+#if MUSE_MIC_TOP_LIGHT
+    int left, top_y, right, bottom_y;
+    muse_mic_light_box(&left, &top_y, &right, &bottom_y);
+    if (x >= right || x + w <= left || y >= bottom_y || y + rows <= top_y) return;
+    if (y < top_y) {
+        int skip = top_y - y;
+        dst += (size_t)skip * stride;
+        rows -= skip;
+        y = top_y;
+    }
+    if (rows > bottom_y - y) rows = bottom_y - y;
+#endif
     /* The clear interior is convex: if both end rows contain the entire
      * dirty rectangle, every row between them is clear too. */
     if (s_rows && y >= 0 && y < s_ring_h && rows <= s_ring_h - y) {

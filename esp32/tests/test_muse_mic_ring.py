@@ -110,7 +110,9 @@ class MicRingTest(unittest.TestCase):
         cls.exe = Path(cls.tmp.name) / "h"
         cc = shlex.split(os.environ.get("CC", "cc"))
         cls.echoear = Path(cls.tmp.name) / "echoear"
-        for exe, flags in ((cls.exe, []), (cls.echoear, ["-DCONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST=1"])):
+        cls.light = Path(cls.tmp.name) / "light"
+        board = ["-DCONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST=1"]
+        for exe, flags in ((cls.exe, []), (cls.echoear, board), (cls.light, board + ["-DCONFIG_MUSE_REALTIME_VOICE=1"])):
             subprocess.run([*cc, *flags, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror",
                             "-fsanitize=address,undefined", "-I", str(MUSE), str(src),
                             str(MUSE / "muse_mic_ring.c"), "-lm", "-o", str(exe)], check=True)
@@ -148,6 +150,15 @@ class MicRingTest(unittest.TestCase):
                                    else "R" for x in range(360))
                 self.assertEqual(row, expected)
 
+
+    def test_echoear_realtime_uses_only_a_top_capture_light(self) -> None:
+        info, rows = self.run_ring(360, 360, True, exe=self.light)
+        self.assertEqual(info["off_painted"], "0")
+        self.assertEqual(info["windows_match"], "1")
+        expected = {(x, y) for y in range(10, 15)
+                    for x in range(167 + (2 if y in (10, 14) else 0),
+                                   193 - (2 if y in (10, 14) else 0))}
+        self.assertEqual({(x,y) for y,row in enumerate(rows) for x,c in enumerate(row) if c != '.'}, expected)
 
 
 class MicRingWiringTest(unittest.TestCase):
